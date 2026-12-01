@@ -1,10 +1,53 @@
 import asyncio
-from supabase import create_client, Client
-from bot.config import config
 import logging
-from datetime import datetime, timedelta
+import random
+import re
+import socket
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from cachetools import TTLCache
+from supabase import Client, create_client
+from bot.config import config
 
 logger = logging.getLogger(__name__)
+
+TASHKENT_TZ = timezone(timedelta(hours=5))
+VALID_ORDER_STATUSES = {"new", "confirmed", "cooking", "delivering", "delivered", "cancelled"}
+VALID_PAYMENT_METHODS = {"cash", "click", "payme"}
+
+# Only opt into hardcoded Cloudflare IPv6 fallback when explicitly configured.
+# Enabling it unconditionally breaks IPv4-only Docker/Railway containers.
+if config.FORCE_SUPABASE_IPV6:
+    _orig_getaddrinfo = socket.getaddrinfo
+
+    def _supabase_ipv6_getaddrinfo(host, port, *args, **kwargs):
+        if host and "supabase.co" in host:
+            try:
+                return [
+                    (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:440b::ac40:911a", port, 0, 0)),
+                    (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4405::6812:2ae6", port, 0, 0)),
+                ]
+            except Exception:
+                pass
+        return _orig_getaddrinfo(host, port, *args, **kwargs)
+
+    socket.getaddrinfo = _supabase_ipv6_getaddrinfo
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_iso(ts: str) -> datetime:
+    return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _sanitize_postgrest_search(raw: str) -> str:
+    """Strip characters with special meaning in PostgREST filter grammar."""
+    cleaned = re.sub(r"[,%*()\"'\\.;]+", " ", str(raw or ""))
+    return " ".join(cleaned.split())[:80]
+
 
 class DatabaseManager:
     _instance = None
@@ -16,28 +59,63 @@ class DatabaseManager:
         return cls._instance
 
     def _init_db(self):
+        workers = max(8, int(getattr(config, "DB_THREAD_WORKERS", 32) or 32))
+        self._executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="supabase-db")
+        self._menu_cache: TTLCache = TTLCache(maxsize=2, ttl=30)
+        self._categories_cache: TTLCache = TTLCache(maxsize=4, ttl=60)
+        self._settings_cache: TTLCache = TTLCache(maxsize=2, ttl=30)
+        self._promo_cache: TTLCache = TTLCache(maxsize=2, ttl=30)
+        self._menu_lock = asyncio.Lock()
+        self._categories_lock = asyncio.Lock()
+        self._settings_lock = asyncio.Lock()
+        self._promo_lock = asyncio.Lock()
+        self._has_order_seq_rpc: bool | None = None
+
         if config.SUPABASE_URL and config.SUPABASE_SERVICE_KEY:
             self.client: Client = create_client(config.SUPABASE_URL, config.SUPABASE_SERVICE_KEY)
         else:
             self.client = None
             logger.error("Supabase credentials missing!")
 
+    def shutdown(self) -> None:
+        if getattr(self, "_executor", None) is not None:
+            self._executor.shutdown(wait=False)
+
+    def invalidate_menu_cache(self) -> None:
+        self._menu_cache.clear()
+        self._categories_cache.clear()
+
+    def invalidate_promo_cache(self) -> None:
+        self._promo_cache.clear()
+
+    def invalidate_settings_cache(self) -> None:
+        self._settings_cache.clear()
+
     async def _run_sync(self, func, *args, **kwargs):
-        """Runs synchronous Supabase calls in a separate thread to prevent blocking."""
-        def wrapper():
-            import time
-            max_retries = 3
-            for attempt in range(max_retries):
-                try:
-                    return func(*args, **kwargs)
-                except Exception as e:
-                    if 'Name or service not known' in str(e) or 'Connection' in str(e) or 'connection' in str(e).lower():
-                        if attempt < max_retries - 1:
-                            time.sleep(1)
-                            continue
-                    raise e
-            return None
-        return await asyncio.to_thread(wrapper)
+        """Runs synchronous Supabase calls in a dedicated thread pool with async backoff."""
+        loop = asyncio.get_running_loop()
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                return await loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
+            except Exception as e:
+                err_low = str(e).lower()
+                is_transient = any(
+                    marker in err_low
+                    for marker in (
+                        "name or service not known",
+                        "connection",
+                        "timed out",
+                        "timeout",
+                        "reset by peer",
+                        "server disconnected",
+                        "temporarily unavailable",
+                    )
+                )
+                if is_transient and attempt < max_retries - 1:
+                    await asyncio.sleep(0.2 * (attempt + 1))
+                    continue
+                raise
 
     async def _fetch_all(self, query_factory, page_size=1000):
         """Fetch every matching row in bounded pages, avoiding PostgREST's row cap."""
@@ -60,7 +138,7 @@ class DatabaseManager:
                 "id": tg_user.id,
                 "username": tg_user.username,
                 "full_name": tg_user.full_name,
-                "last_active": datetime.now().isoformat()
+                "last_active": _utc_now_iso(),
             }
             res = await self._run_sync(self.client.table("users").upsert(user_data, on_conflict="id").execute)
             return res.data[0] if res.data else None
@@ -76,9 +154,24 @@ class DatabaseManager:
             logger.error(f"get_user({user_id}) failed: {e}")
             return None
 
+    async def update_user_language(self, user_id: int, language: str) -> bool:
+        if language not in ("uz", "ru", "en"):
+            return False
+        try:
+            res = await self._run_sync(
+                self.client.table("users")
+                .update({"language": language, "last_active": _utc_now_iso()})
+                .eq("id", user_id)
+                .execute
+            )
+            return bool(res.data)
+        except Exception as e:
+            logger.error(f"update_user_language({user_id}, {language}) failed: {e}")
+            return False
+
     async def verify_user_phone(self, user_id: int, phone: str) -> bool:
         try:
-            now = datetime.now().astimezone().isoformat()
+            now = _utc_now_iso()
             res = await self._run_sync(
                 self.client.table("users")
                 .update({"phone": phone, "phone_verified_at": now})
@@ -93,33 +186,44 @@ class DatabaseManager:
     async def update_user_location(self, user_id: int, lat: float, lon: float, address: str):
         try:
             data = {
-                "last_lat": lat, "last_lon": lon,
-                "cached_address": address, "last_active": datetime.now().isoformat()
+                "last_lat": lat,
+                "last_lon": lon,
+                "cached_address": address,
+                "last_active": _utc_now_iso(),
             }
             await self._run_sync(self.client.table("users").update(data).eq("id", user_id).execute)
         except Exception as e:
             logger.error(f"Error caching location: {e}")
 
-    # MENU
+    # MENU (with single-flight bounded TTL caching)
     async def get_public_menu(self):
-        try:
-            res = await self._run_sync(
-                self.client.table("menu_items")
-                .select("*, categories(*)")
-                .eq("is_available", True)
-                .order("sort_order")
-                .execute
-            )
-            # Filter out items where the parent category is soft-deleted or inactive
-            filtered = []
-            for item in (res.data if res.data else []):
-                cat = item.get("categories")
-                if cat and not cat.get("is_deleted") and cat.get("is_active"):
-                    filtered.append(item)
-            return filtered
-        except Exception as e:
-            logger.error(f"Error get_public_menu: {e}")
-            return []
+        cached = self._menu_cache.get("public_menu")
+        if cached is not None:
+            return cached
+
+        async with self._menu_lock:
+            cached = self._menu_cache.get("public_menu")
+            if cached is not None:
+                return cached
+            try:
+                res = await self._run_sync(
+                    self.client.table("menu_items")
+                    .select("*, categories(*)")
+                    .eq("is_available", True)
+                    .eq("is_deleted", False)
+                    .order("sort_order")
+                    .execute
+                )
+                filtered = []
+                for item in (res.data if res.data else []):
+                    cat = item.get("categories")
+                    if cat and not cat.get("is_deleted") and cat.get("is_active"):
+                        filtered.append(item)
+                self._menu_cache["public_menu"] = filtered
+                return filtered
+            except Exception as e:
+                logger.error(f"Error get_public_menu: {e}")
+                return []
 
     async def get_menu_item(self, item_id: str):
         try:
@@ -127,6 +231,7 @@ class DatabaseManager:
                 self.client.table("menu_items")
                 .select("*")
                 .eq("id", item_id)
+                .eq("is_deleted", False)
                 .execute
             )
             return res.data[0] if res.data else None
@@ -134,86 +239,265 @@ class DatabaseManager:
             logger.error(f"Error get_menu_item: {e}")
             return None
 
+    async def get_menu_items_by_ids(self, item_ids: list[str], available_only: bool = True) -> dict[str, dict]:
+        """Batch-fetches menu items in a single query to avoid N+1 checkout lookups."""
+        unique_ids = list(dict.fromkeys(str(i) for i in item_ids if i))
+        if not unique_ids:
+            return {}
+        try:
+            query = (
+                self.client.table("menu_items")
+                .select("*")
+                .in_("id", unique_ids)
+                .eq("is_deleted", False)
+            )
+            if available_only:
+                query = query.eq("is_available", True)
+            res = await self._run_sync(query.execute)
+            return {row["id"]: row for row in (res.data or []) if row.get("id")}
+        except Exception as e:
+            logger.error(f"Error get_menu_items_by_ids: {e}")
+            return {}
+
+    async def validate_and_prepare_items(self, raw_items: list) -> tuple[list[dict], int, str | None]:
+        """Validates cart items strictly against DB prices, availability, and integer quantities."""
+        if not isinstance(raw_items, list) or len(raw_items) == 0:
+            return [], 0, "Savat bo'sh bo'lishi mumkin emas"
+        if len(raw_items) > 100:
+            return [], 0, "Bir buyurtmada mahsulot turlari juda ko'p"
+
+        qty_by_id: dict[str, int] = {}
+        ordered_ids: list[str] = []
+        for entry in raw_items:
+            if not isinstance(entry, dict):
+                return [], 0, "Buyurtma tarkibi noto'g'ri"
+            item_id = str(entry.get("id") or "").strip()
+            if not item_id:
+                return [], 0, "Mahsulot identifikatori topilmadi"
+            raw_qty = entry.get("qty")
+            if isinstance(raw_qty, bool) or raw_qty is None:
+                return [], 0, "Mahsulot miqdori noto'g'ri"
+            try:
+                qty_float = float(raw_qty)
+            except (TypeError, ValueError):
+                return [], 0, "Mahsulot miqdori son bo'lishi kerak"
+            if not qty_float.is_integer():
+                return [], 0, "Mahsulot miqdori butun son bo'lishi kerak"
+            qty = int(qty_float)
+            if qty < 1 or qty > 100:
+                return [], 0, "Mahsulot miqdori 1 dan 100 gacha bo'lishi kerak"
+
+            if item_id not in qty_by_id:
+                ordered_ids.append(item_id)
+                qty_by_id[item_id] = qty
+            else:
+                new_qty = qty_by_id[item_id] + qty
+                if new_qty > 100:
+                    return [], 0, "Mahsulot miqdori 100 dan oshmasligi kerak"
+                qty_by_id[item_id] = new_qty
+
+        db_items = await self.get_menu_items_by_ids(ordered_ids, available_only=True)
+        validated_items: list[dict] = []
+        calculated_subtotal = 0
+
+        for item_id in ordered_ids:
+            db_item = db_items.get(item_id)
+            if not db_item:
+                return [], 0, "Tanlangan mahsulotlardan biri topilmadi yoki hozircha mavjud emas"
+            actual_price = int(float(db_item["price"]))
+            if actual_price < 0:
+                return [], 0, "Mahsulot narxi noto'g'ri"
+            qty = qty_by_id[item_id]
+            validated_items.append({
+                "id": item_id,
+                "qty": qty,
+                "price": actual_price,
+                "name_uz": db_item.get("name_uz"),
+                "name_ru": db_item.get("name_ru"),
+                "name_en": db_item.get("name_en"),
+                "emoji": db_item.get("emoji"),
+            })
+            calculated_subtotal += actual_price * qty
+
+        return validated_items, calculated_subtotal, None
+
+    # PROMOTIONS (cached)
+    async def get_public_promotions(self) -> list[dict]:
+        cached = self._promo_cache.get("public_promos")
+        if cached is not None:
+            return cached
+
+        async with self._promo_lock:
+            cached = self._promo_cache.get("public_promos")
+            if cached is not None:
+                return cached
+            fields = (
+                "id,kind,title_uz,title_ru,title_en,subtitle_uz,subtitle_ru,subtitle_en,"
+                "image_url,link_url,sort_order,is_active,created_at,updated_at"
+            )
+            res = await self._run_sync(
+                self.client.table("promotional_content")
+                .select(fields)
+                .eq("is_active", True)
+                .order("sort_order")
+                .execute
+            )
+            data = res.data or []
+            self._promo_cache["public_promos"] = data
+            return data
+
+    # SYSTEM SETTINGS (cached)
+    async def get_system_settings(self) -> dict:
+        cached = self._settings_cache.get("system_settings")
+        if cached is not None:
+            return cached
+
+        async with self._settings_lock:
+            cached = self._settings_cache.get("system_settings")
+            if cached is not None:
+                return cached
+            try:
+                res = await self._run_sync(
+                    self.client.table("system_settings")
+                    .select("*")
+                    .eq("id", "foodcity_bot")
+                    .single()
+                    .execute
+                )
+                data = res.data or {}
+                self._settings_cache["system_settings"] = data
+                return data
+            except Exception as e:
+                logger.warning(f"get_system_settings failed: {e}")
+                return {}
+
+    async def _next_daily_order_id_from_rpc(self, day_key: str) -> str | None:
+        if self._has_order_seq_rpc is False:
+            return None
+        try:
+            res = await self._run_sync(
+                self.client.rpc("generate_daily_order_id", {"p_day_key": day_key}).execute
+            )
+            if isinstance(res.data, str) and res.data:
+                self._has_order_seq_rpc = True
+                return res.data
+        except Exception as e:
+            err_str = str(e).lower()
+            if "could not find the function" in err_str or "pgrst202" in err_str or "42883" in err_str:
+                self._has_order_seq_rpc = False
+                logger.info("generate_daily_order_id RPC not found; using fallback sequential generator")
+            else:
+                logger.warning(f"generate_daily_order_id RPC failed: {e}")
+        return None
+
+    async def _next_daily_order_id_fallback(self, day_key: str, bump: int = 0) -> str:
+        res = await self._run_sync(
+            self.client.table("orders")
+            .select("id")
+            .like("id", f"{day_key}-%")
+            .order("id", desc=True)
+            .limit(1)
+            .execute
+        )
+        max_num = 0
+        if res.data:
+            top_id = str(res.data[0].get("id") or "")
+            if "-" in top_id:
+                try:
+                    max_num = int(top_id.rsplit("-", 1)[1])
+                except ValueError:
+                    max_num = 0
+        next_num = max_num + 1 + bump
+        return f"{day_key}-{next_num:03d}"
+
     # ORDERS
-    async def create_order(self, user_id: int, payload: dict) -> dict:
+    async def create_order(
+        self,
+        user_id: int,
+        payload: dict,
+        prevalidated_items: list[dict] | None = None,
+        prevalidated_subtotal: int | None = None,
+    ) -> dict | None:
         """
         Creates an order using the Atomic RPC Transaction 'create_order_atomic'.
-        Ensures all DB updates (orders, users, coupons, stats) happen in one step.
+        Enforces positive quantities, valid availability, non-negative totals,
+        and 30% loyalty cap, and avoids concurrent order_id collisions.
         """
         try:
-            # 1. Price Validation & Item Preparation
-            validated_items = []
-            calculated_subtotal = 0
-            
-            for item in payload.get("items", []):
-                db_item = await self.get_menu_item(item["id"])
-                if not db_item: continue
-                
-                actual_price = int(float(db_item["price"]))
-                qty = int(float(item["qty"]))
-                validated_items.append({
-                    "id": item["id"],
-                    "qty": qty,
-                    "price": actual_price,
-                    "name_uz": db_item.get("name_uz"),
-                    "name_ru": db_item.get("name_ru"),
-                    "name_en": db_item.get("name_en"),
-                    "emoji": db_item.get("emoji")
-                })
-                calculated_subtotal += actual_price * qty
+            # 1. Price Validation & Item Preparation (reuses prevalidated batch when provided)
+            if prevalidated_items is not None and prevalidated_subtotal is not None:
+                validated_items = prevalidated_items
+                calculated_subtotal = int(prevalidated_subtotal)
+            else:
+                validated_items, calculated_subtotal, err = await self.validate_and_prepare_items(
+                    payload.get("items", [])
+                )
+                if err:
+                    logger.warning("create_order rejected invalid items for user %s: %s", user_id, err)
+                    return {"_error": err}
 
-            # 2. Generate Sequential Daily Order ID
-            from datetime import date
-            today_str = date.today().strftime('%y%m%d') # e.g. "250516"
+            if not validated_items or calculated_subtotal < 0:
+                return {"_error": "Buyurtma tarkibi noto'g'ri"}
 
-            # 3. Calculate Points & Totals
-            delivery_fee = int(float(payload.get("delivery_fee", 0) or 0))
-            discount = int(float(payload.get("discount", 0) or 0))
-            points_used = int(float(payload.get("loyalty_points_used", 0) or 0))
-            calculated_subtotal = int(float(calculated_subtotal))
-            final_total = calculated_subtotal + delivery_fee - discount - points_used
+            # 2. Validate Delivery Fee, Discount, Loyalty Points (strict invariants)
+            try:
+                delivery_fee = max(0, int(float(payload.get("delivery_fee", 0) or 0)))
+                discount = max(0, int(float(payload.get("discount", 0) or 0)))
+                raw_points_used = int(float(payload.get("loyalty_points_used", 0) or 0))
+            except (TypeError, ValueError, OverflowError):
+                return {"_error": "To'lov qiymatlari noto'g'ri"}
 
-            points_earned = calculated_subtotal // 1000 # 1 point per 1000 sum
+            if raw_points_used < 0:
+                return {"_error": "Ball qiymati manfiy bo'lishi mumkin emas"}
 
-            # To'lov usuli — cash, click, payme (P2P card_transfer olib tashlandi)
+            discount = min(discount, calculated_subtotal)
+            point_value = max(1, int(config.LOYALTY_POINTS_VALUE or 10))
+            max_points_uzs = int(calculated_subtotal * 0.30)
+            capped_points_uzs = min(raw_points_used, max_points_uzs)
+            # Align UZS deducted with exact integer loyalty points deducted in SQL
+            points_to_deduct = capped_points_uzs // point_value
+            points_used_uzs = points_to_deduct * point_value
+
+            remaining_after_discount = max(0, calculated_subtotal - discount)
+            if points_used_uzs > remaining_after_discount:
+                points_to_deduct = remaining_after_discount // point_value
+                points_used_uzs = points_to_deduct * point_value
+
+            final_total = max(0, calculated_subtotal + delivery_fee - discount - points_used_uzs)
+            points_earned = calculated_subtotal // 1000  # 1 point per 1000 UZS
+
             payment_method = str(payload.get("payment_method") or "cash").lower().strip()
-            if payment_method not in ("cash", "click", "payme"):
+            if payment_method not in VALID_PAYMENT_METHODS:
                 payment_method = "cash"
 
-            # 4. Atomic Transaction via RPC
-            # MUHIM: bu yerda ilgari ID faqat BITTA marta — COUNT so'rovi
-            # asosida — hisoblanib, keyin RPC'ga uzatilardi. Agar ikki
-            # mijoz DEYARLI bir vaqtda buyurtma bersa (tushlik payti juda
-            # oddiy holat), ikkalasi ham COUNT'ni bir xil qiymatda o'qib,
-            # BIR XIL order_id (masalan "250516-001") hisoblab olishi
-            # mumkin edi — natijada PRIMARY KEY to'qnashuvi tufayli
-            # ikkinchi mijozning buyurtmasi butunlay yo'qolar edi. Endi
-            # to'qnashuv aniqlansa, ID qayta hisoblab, qayta urinib
-            # ko'riladi (bosqichma-bosqich, bir necha marta).
-            #
-            # MUHIM (2): create_order_atomic RPC funksiyasi ICHKARIDA
-            # "EXCEPTION WHEN OTHERS" bilan xatoni tutib, Python'ga
-            # exception sifatida EMAS, oddiy {"success": false, "error":
-            # ...} JSON javob sifatida qaytaradi. Ya'ni PRIMARY KEY
-            # to'qnashuvi bo'lganda ham .execute() hech qanday exception
-            # tashlamaydi — u faqat res.data["success"] = False qaytaradi.
-            # Bu yerda ilgari faqat "except Exception" orqali to'qnashuvni
-            # tutishga urinilgan edi, ammo bu yo'l HECH QACHON ishlamas
-            # edi (chunki exception umuman tashlanmaydi) — retry mantig'i
-            # amalda ishlamay, birinchi to'qnashuvdayoq buyurtma yo'qolib
-            # qolardi. Endi ikkala holat ham (haqiqiy exception VA
-            # success=false javob) tekshiriladi.
-            max_attempts = 5
+            # Sanitize location dict if present
+            raw_loc = payload.get("location")
+            clean_location = {}
+            if isinstance(raw_loc, dict) and raw_loc.get("lat") is not None and raw_loc.get("lon") is not None:
+                try:
+                    lat = float(raw_loc["lat"])
+                    lon = float(raw_loc["lon"])
+                    if -90 <= lat <= 90 and -180 <= lon <= 180:
+                        clean_location = {"lat": lat, "lon": lon}
+                except (TypeError, ValueError):
+                    clean_location = {}
+
+            today_str = datetime.now(TASHKENT_TZ).strftime("%y%m%d")
+
+            # 3. Atomic Transaction via RPC
+            max_attempts = 10
             last_error = None
             for attempt in range(max_attempts):
-                count_res = await self._run_sync(
-                    self.client.table('orders')
-                        .select('id', count='exact')
-                        .like('id', f'{today_str}-%')
-                        .execute
-                )
-                next_num = (count_res.count or 0) + 1
-                order_id = f"{today_str}-{next_num:03d}" # e.g. "250516-001"
+                if self._has_order_seq_rpc is True:
+                    # Migration 009 confirmed active: generate ID inside create_order_atomic (saves 1 RPC RTT)
+                    order_id = f"AUTO:{today_str}"
+                else:
+                    order_id = await self._next_daily_order_id_from_rpc(today_str)
+                    if not order_id:
+                        order_id = await self._next_daily_order_id_fallback(
+                            today_str,
+                            bump=(attempt + random.randint(0, attempt)) if attempt > 0 else 0,
+                        )
 
                 rpc_params = {
                     "p_order_id": str(order_id),
@@ -222,14 +506,14 @@ class DatabaseManager:
                     "p_subtotal": calculated_subtotal,
                     "p_delivery_fee": delivery_fee,
                     "p_discount": discount,
-                    "p_total": int(float(final_total)),
-                    "p_delivery_address": str(payload.get("delivery_address", "") or ""),
-                    "p_location": payload.get("location", {}),
-                    "p_note": str(payload.get("note", "") or ""),
-                    "p_coupon_code": str(payload.get("coupon_code", "") or ""),
-                    "p_points_used": points_used,
+                    "p_total": int(final_total),
+                    "p_delivery_address": str(payload.get("delivery_address", "") or "")[:300],
+                    "p_location": clean_location,
+                    "p_note": str(payload.get("note", "") or "")[:500],
+                    "p_coupon_code": str(payload.get("coupon_code", "") or "")[:64],
+                    "p_points_used": points_used_uzs,
                     "p_points_earned": points_earned,
-                    "p_language": str(payload.get("language", "uz") or "uz"),
+                    "p_language": str(payload.get("language", "uz") or "uz")[:5],
                     "p_payment_method": payment_method,
                 }
 
@@ -240,36 +524,36 @@ class DatabaseManager:
                     is_id_collision = "duplicate" in err_str or "23505" in err_str or "already exists" in err_str
                     if is_id_collision and attempt < max_attempts - 1:
                         last_error = str(e)
-                        logger.warning(f"create_order: order_id {order_id} to'qnashdi (exception), qayta urinilmoqda ({attempt + 1}/{max_attempts})")
+                        await asyncio.sleep(0.02 * (attempt + 1))
                         continue
                     raise
 
                 if res.data and res.data.get("success"):
-                    # Return the order details for the frontend/bot notifications
+                    final_id = res.data.get("order_id") or order_id
                     return {
-                        "id": order_id,
+                        "id": final_id,
                         "total": final_total,
+                        "subtotal": calculated_subtotal,
+                        "discount": discount,
+                        "delivery_fee": delivery_fee,
                         "points_earned": points_earned,
                         "payment_method": payment_method,
-                        **res.data
+                        **res.data,
                     }
 
-                # success=false — RPC ichida ushlangan xato. Agar bu ID
-                # to'qnashuvi bo'lsa, qayta uriniladi; aks holda (masalan
-                # "ball yetarli emas") qayta urinish foyda bermaydi.
                 err_msg = (res.data or {}).get("error", "") if res.data else "noma'lum xato"
                 is_id_collision = any(s in err_msg.lower() for s in ("duplicate", "unique constraint", "orders_pkey"))
                 if is_id_collision and attempt < max_attempts - 1:
                     last_error = err_msg
-                    logger.warning(f"create_order: order_id {order_id} to'qnashdi (RPC javobi), qayta urinilmoqda ({attempt + 1}/{max_attempts})")
+                    await asyncio.sleep(0.02 * (attempt + 1))
                     continue
 
                 if err_msg:
                     logger.warning(f"create_order: RPC muvaffaqiyatsiz yakunlandi: {err_msg}")
-                return None
+                return {"_error": err_msg or "Buyurtmani saqlab bo'lmadi"}
 
             logger.error(f"create_order: {max_attempts} urinishdan keyin ham ID to'qnashuvi hal bo'lmadi: {last_error}")
-            return None
+            return {"_error": "Server band, iltimos qayta urinib ko'ring"}
 
         except Exception as e:
             logger.error(f"Atomic Transaction Error: {e}")
@@ -277,36 +561,40 @@ class DatabaseManager:
 
     async def get_admin_stats(self, start_date=None, end_date=None):
         try:
-            now = datetime.now().astimezone()
-            # Parse start_date and end_date
+            now = datetime.now(TASHKENT_TZ)
             try:
-                start_dt = datetime.fromisoformat(start_date) if start_date else now.replace(hour=0, minute=0, second=0, microsecond=0)
+                start_dt = _parse_iso(start_date) if start_date else now.replace(hour=0, minute=0, second=0, microsecond=0)
             except Exception:
                 logger.debug(f"get_admin_stats: invalid start_date={start_date!r}, using today")
                 start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
             try:
-                end_dt = datetime.fromisoformat(end_date) if end_date else now
+                end_dt = _parse_iso(end_date) if end_date else now
             except Exception:
                 logger.debug(f"get_admin_stats: invalid end_date={end_date!r}, using now")
                 end_dt = now
 
-            # Compute prior period start and end for percentage diffs
             diff = end_dt - start_dt
             prior_start_dt = start_dt - diff
             prior_end_dt = start_dt
 
-            # Current period values are paged so totals remain exact above the
-            # default PostgREST response limit.
-            orders = await self._fetch_all(
-                lambda: self.client.table("orders").select(
-                    "total,status,payment_status,user_id"
-                )
+            orders, users, prior_orders = await asyncio.gather(
+                self._fetch_all(
+                    lambda: self.client.table("orders").select(
+                        "total,status,payment_status,user_id"
+                    )
                     .gte("created_at", start_dt.isoformat())
                     .lte("created_at", end_dt.isoformat())
+                ),
+                self._run_sync(
+                    self.client.table("users").select("id", count="exact").limit(1).execute
+                ),
+                self._fetch_all(
+                    lambda: self.client.table("orders").select("total,status,payment_status")
+                    .gte("created_at", prior_start_dt.isoformat())
+                    .lt("created_at", prior_end_dt.isoformat())
+                ),
             )
-            users = await self._run_sync(
-                self.client.table("users").select("id", count="exact").limit(1).execute
-            )
+
             curr_count = len(orders)
             status_counts = {}
             for order in orders:
@@ -320,22 +608,15 @@ class DatabaseManager:
             paid_order_count = len(paid_orders)
             unique_customers = len({o.get("user_id") for o in valid_orders if o.get("user_id") is not None})
 
-            # Prior Period Stats
-            prior_orders = await self._fetch_all(
-                lambda: self.client.table("orders").select("total,status,payment_status")
-                    .gte("created_at", prior_start_dt.isoformat())
-                    .lt("created_at", prior_end_dt.isoformat())
-            )
-
             prior_count = len(prior_orders)
             prior_rev = sum(
                 o.get("total") or 0 for o in prior_orders
                 if o.get("status") != "cancelled" and o.get("payment_status") == "paid"
             )
 
-            # Compute Percentages
             def calc_diff(curr, prior):
-                if prior == 0: return 100 if curr > 0 else 0
+                if prior == 0:
+                    return 100 if curr > 0 else 0
                 return round(((curr - prior) / prior) * 100)
 
             today = {
@@ -357,19 +638,19 @@ class DatabaseManager:
             return {
                 "today": today,
                 "total_users": users.count if users.count is not None else 0,
-                # Keep the original fields for any older admin clients.
                 "today_count": curr_count,
                 "today_count_diff": calc_diff(curr_count, prior_count),
                 "today_revenue": curr_rev,
                 "today_revenue_diff": calc_diff(curr_rev, prior_rev),
-                "top_items": []
+                "top_items": [],
             }
         except Exception as e:
             logger.exception("Error get_admin_stats: %s", e)
             raise
 
     async def get_admin_role(self, user_id: int):
-        if user_id in config.SUPERADMIN_IDS: return "superadmin"
+        if user_id in config.SUPERADMIN_IDS:
+            return "superadmin"
         try:
             res = await self._run_sync(self.client.table("admins").select("role").eq("user_id", user_id).execute)
             return res.data[0]["role"] if res.data else None
@@ -403,8 +684,10 @@ class DatabaseManager:
                     q = q.in_("status", status)
                 else:
                     q = q.eq("status", status)
-            if start_date: q = q.gte("created_at", start_date)
-            if end_date: q = q.lte("created_at", end_date)
+            if start_date:
+                q = q.gte("created_at", start_date)
+            if end_date:
+                q = q.lte("created_at", end_date)
             return q
 
         try:
@@ -421,9 +704,9 @@ class DatabaseManager:
                     return orders
                 courier_res = await self._run_sync(
                     self.client.table("users")
-                        .select("id,full_name,username")
-                        .in_("id", list(courier_ids))
-                        .execute
+                    .select("id,full_name,username")
+                    .in_("id", list(courier_ids))
+                    .execute
                 )
                 couriers = {user["id"]: user for user in (courier_res.data or [])}
                 for order in orders:
@@ -431,35 +714,34 @@ class DatabaseManager:
                 return orders
 
             if search:
-                # MUHIM: ilgari qidiruv faqat buyurtma ID'si bo'yicha ishlar edi,
-                # lekin admin panelda "ID yoki ism bo'yicha qidirish" deb yozilgan —
-                # ismi/username bo'yicha qidirish aslida hech qachon ishlamas edi.
-                # PostgREST orqali join qilingan (users) jadval ustuniga bevosita
-                # OR-filter qo'yib bo'lmagani uchun ikkita so'rov qilib, natijani
-                # birlashtiramiz: (1) ID mos kelganlar, (2) mijoz ismi/username
-                # mos kelgan foydalanuvchilarning buyurtmalari.
-                safe_search = search.replace(",", " ").replace("%", "")
+                safe_search = _sanitize_postgrest_search(search)
+                if not safe_search:
+                    res = await self._run_sync(build_base().range(offset, offset + limit - 1).execute)
+                    return await enrich_orders(res.data or [])
 
-                id_res = await self._run_sync(
-                    build_base().ilike("id", f"%{safe_search}%").range(offset, offset + limit - 1).execute
-                )
-                orders_by_id = id_res.data or []
-
-                user_res = await self._run_sync(
-                    self.client.table("users").select("id")
+                window_end = offset + limit - 1
+                id_res, user_res = await asyncio.gather(
+                    self._run_sync(
+                        build_base().ilike("id", f"%{safe_search}%").range(0, window_end).execute
+                    ),
+                    self._run_sync(
+                        self.client.table("users").select("id")
                         .or_(
                             f"full_name.ilike.%{safe_search}%,"
                             f"username.ilike.%{safe_search}%,"
                             f"phone.ilike.%{safe_search}%"
                         )
+                        .limit(100)
                         .execute
+                    ),
                 )
+                orders_by_id = id_res.data or []
                 matched_user_ids = [u["id"] for u in (user_res.data or [])]
 
                 orders_by_user = []
                 if matched_user_ids:
                     user_orders_res = await self._run_sync(
-                        build_base().in_("user_id", matched_user_ids).range(offset, offset + limit - 1).execute
+                        build_base().in_("user_id", matched_user_ids).range(0, window_end).execute
                     )
                     orders_by_user = user_orders_res.data or []
 
@@ -470,7 +752,7 @@ class DatabaseManager:
                         seen.add(o["id"])
                         merged.append(o)
                 merged.sort(key=lambda o: o.get("created_at") or "", reverse=True)
-                return await enrich_orders(merged[:limit])
+                return await enrich_orders(merged[offset : offset + limit])
 
             res = await self._run_sync(build_base().range(offset, offset + limit - 1).execute)
             return await enrich_orders(res.data or [])
@@ -479,109 +761,176 @@ class DatabaseManager:
             raise
 
     async def get_admin_analytics(self, start_date=None, end_date=None):
-        """Returns aggregated analytics for Chart.js.
-        Generates revenue over time (hourly if range < 1 day, else daily) and top 5 sold items.
-        """
+        """Returns aggregated analytics for Chart.js with consistent local timezone alignment."""
         try:
-            now = datetime.now().astimezone()
-            # Default to today
-            if start_date:
-                start_dt = datetime.fromisoformat(start_date)
-            else:
+            now = datetime.now(TASHKENT_TZ)
+            try:
+                start_dt = _parse_iso(start_date) if start_date else now.replace(hour=0, minute=0, second=0, microsecond=0)
+            except Exception:
                 start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if end_date:
-                end_dt = datetime.fromisoformat(end_date)
-            else:
+            try:
+                end_dt = _parse_iso(end_date) if end_date else now
+            except Exception:
                 end_dt = now
 
-            # Ensure proper ordering
+            if start_dt.tzinfo is None:
+                start_dt = start_dt.replace(tzinfo=TASHKENT_TZ)
+            if end_dt.tzinfo is None:
+                end_dt = end_dt.replace(tzinfo=TASHKENT_TZ)
+            target_tz = start_dt.tzinfo
+
             if end_dt < start_dt:
                 start_dt, end_dt = end_dt, start_dt
 
-            # Fetch orders in range
-            orders = await self._fetch_all(
-                lambda: self.client.table("orders")
+            orders, users_all_res, users_returning_res = await asyncio.gather(
+                self._fetch_all(
+                    lambda: self.client.table("orders")
                     .select("created_at,total,items,status,payment_status")
                     .gte("created_at", start_dt.isoformat())
                     .lte("created_at", end_dt.isoformat())
+                ),
+                self._run_sync(self.client.table("users").select("id", count="exact").limit(1).execute),
+                self._run_sync(self.client.table("users").select("id", count="exact").gt("total_orders", 1).limit(1).execute),
             )
 
-            # Determine grouping granularity
             diff_seconds = (end_dt - start_dt).total_seconds()
-            hourly = diff_seconds <= 24 * 60 * 60  # <= 1 day
+            hourly = diff_seconds <= 24 * 60 * 60
 
-            # Build revenue buckets
-            revenue_by_bucket = {}
             if hourly:
-                # Initialize each hour bucket for the date range
+                buckets: dict[datetime, int] = {}
                 current = start_dt.replace(minute=0, second=0, microsecond=0)
-                while current <= end_dt:
-                    label = current.strftime('%H:%M')
-                    revenue_by_bucket[label] = 0
+                end_hour = end_dt.replace(minute=0, second=0, microsecond=0)
+                while current <= end_hour:
+                    buckets[current] = 0
                     current += timedelta(hours=1)
+
+                spans_days = start_dt.date() != end_dt.date()
                 for o in orders:
                     if o.get("status") == "cancelled" or o.get("payment_status") != "paid":
                         continue
-                    dt = datetime.fromisoformat(o["created_at"])
-                    bucket_label = dt.strftime('%H:%M')
-                    revenue_by_bucket[bucket_label] = revenue_by_bucket.get(bucket_label, 0) + o.get("total", 0)
-                # Preserve chronological order
-                sorted_labels = sorted(revenue_by_bucket.keys())
+                    dt = _parse_iso(o["created_at"])
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    dt_local = dt.astimezone(target_tz).replace(minute=0, second=0, microsecond=0)
+                    buckets[dt_local] = buckets.get(dt_local, 0) + (o.get("total") or 0)
+
+                sorted_hours = sorted(buckets.keys())
+                fmt = "%d.%m %H:00" if spans_days else "%H:00"
                 chart_revenue = {
-                    "labels": sorted_labels,
-                    "data": [revenue_by_bucket[l] for l in sorted_labels]
+                    "labels": [h.strftime(fmt) for h in sorted_hours],
+                    "data": [buckets[h] for h in sorted_hours],
                 }
             else:
-                # Daily buckets
+                revenue_by_day: dict[str, int] = {}
                 for o in orders:
                     if o.get("status") == "cancelled" or o.get("payment_status") != "paid":
                         continue
-                    d = o["created_at"][:10]  # YYYY-MM-DD
-                    revenue_by_bucket[d] = revenue_by_bucket.get(d, 0) + o.get("total", 0)
-                sorted_dates = sorted(revenue_by_bucket.keys())
+                    dt = _parse_iso(o["created_at"])
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    day_key = dt.astimezone(target_tz).strftime("%Y-%m-%d")
+                    revenue_by_day[day_key] = revenue_by_day.get(day_key, 0) + (o.get("total") or 0)
+                sorted_dates = sorted(revenue_by_day.keys())
                 chart_revenue = {
                     "labels": sorted_dates,
-                    "data": [revenue_by_bucket[d] for d in sorted_dates]
+                    "data": [revenue_by_day[d] for d in sorted_dates],
                 }
 
-            # Top items aggregation
-            item_counts = {}
+            item_counts: dict[str, int] = {}
             for o in orders:
                 if o.get("status") == "cancelled":
                     continue
-                for item in o.get("items", []):
+                for item in (o.get("items") or []):
                     name = item.get("name_uz") or item.get("name_ru") or item.get("name_en") or item.get("id")
                     qty = int(item.get("qty", 1))
                     item_counts[name] = item_counts.get(name, 0) + qty
             top_items = sorted(item_counts.items(), key=lambda kv: kv[1], reverse=True)[:5]
             chart_top_items = {
                 "labels": [i[0] for i in top_items],
-                "data": [i[1] for i in top_items]
+                "data": [i[1] for i in top_items],
             }
 
-            # Returning customers percent (optional, keep as before)
-            users_all_res = await self._run_sync(self.client.table("users").select("id", count="exact").execute)
             total_users = users_all_res.count if users_all_res.count else 0
-            users_returning_res = await self._run_sync(self.client.table("users").select("id", count="exact").gt("total_orders", 1).execute)
             returning_users = users_returning_res.count if users_returning_res.count else 0
             returning_percent = round((returning_users / total_users) * 100) if total_users > 0 else 0
 
             return {
                 "revenue_chart": chart_revenue,
                 "top_items_chart": chart_top_items,
-                "returning_percent": returning_percent
+                "returning_percent": returning_percent,
             }
         except Exception as e:
             logger.exception("Analytics Error: %s", e)
             raise
 
-
-    async def update_order_status(self, order_id: str, status: str):
+    async def update_order_status(self, order_id: str, status: str) -> bool:
+        if status not in VALID_ORDER_STATUSES:
+            logger.warning(f"Invalid order status rejected: {status!r}")
+            return False
         try:
-            await self._run_sync(self.client.table("orders").update({"status": status}).eq("id", order_id).execute)
-            return True
+            order = await self.get_order_by_id(order_id)
+            if not order:
+                return False
+
+            current_status = order.get("status")
+            if current_status == "cancelled" and status != "cancelled":
+                return False
+            if current_status == "delivered" and status == "cancelled":
+                return False
+
+            if status == "cancelled":
+                # Try atomic admin cancellation RPC first to revert loyalty points & coupon usage
+                try:
+                    res = await self._run_sync(
+                        self.client.rpc("cancel_order_admin", {"p_order_id": order_id}).execute
+                    )
+                    outcome = res.data if isinstance(res.data, dict) else {}
+                    if outcome.get("success"):
+                        return True
+                    if outcome.get("error") in ("not_found", "already_delivered"):
+                        return False
+                except Exception as rpc_err:
+                    err_str = str(rpc_err).lower()
+                    if "could not find the function" not in err_str and "pgrst202" not in err_str:
+                        logger.warning(f"cancel_order_admin RPC failed ({order_id}): {rpc_err}")
+
+            updates: dict = {"status": status}
+            if (
+                status == "delivered"
+                and str(order.get("payment_method") or "cash").lower() == "cash"
+                and order.get("payment_status") != "paid"
+            ):
+                updates["payment_status"] = "paid"
+                updates["payment_confirmed_at"] = _utc_now_iso()
+
+            res = await self._run_sync(
+                self.client.table("orders").update(updates).eq("id", order_id).execute
+            )
+            return bool(res.data)
         except Exception as e:
             logger.error(f"update_order_status({order_id}, {status}) failed: {e}")
+            return False
+
+    async def update_order_rating(self, order_id: str, user_id: int, rating: int) -> bool:
+        if rating < 1 or rating > 5:
+            return False
+        clean_id = str(order_id or "").replace("%23", "").lstrip("#")
+        if not clean_id:
+            return False
+        try:
+            for candidate in (clean_id, f"#{clean_id}"):
+                res = await self._run_sync(
+                    lambda cid=candidate: self.client.table("orders")
+                    .update({"rating": rating})
+                    .eq("id", cid)
+                    .eq("user_id", user_id)
+                    .execute()
+                )
+                if res.data:
+                    return True
+            return False
+        except Exception as e:
+            logger.error(f"update_order_rating({order_id}, {user_id}) failed: {e}")
             return False
 
     # ADMIN: MENU
@@ -590,6 +939,7 @@ class DatabaseManager:
             res = await self._run_sync(
                 self.client.table("menu_items")
                 .select("*")
+                .eq("is_deleted", False)
                 .order("sort_order")
                 .execute
             )
@@ -600,7 +950,7 @@ class DatabaseManager:
 
     async def get_menu_items(self, available_only: bool = False):
         try:
-            query = self.client.table("menu_items").select("*")
+            query = self.client.table("menu_items").select("*").eq("is_deleted", False)
             if available_only:
                 query = query.eq("is_available", True)
             res = await self._run_sync(query.order("sort_order").execute)
@@ -610,17 +960,6 @@ class DatabaseManager:
             return []
 
     def _build_menu_item_row(self, data: dict, created_by: int = 0, item_id: str | None = None) -> dict:
-        """Menu item uchun bitta, markazlashtirilgan normalizatsiya qoidasi.
-
-        MUHIM: ilgari bu mantiq (RU/EN nomi berilmasa UZ nomiga tushishi,
-        price/sort_order default qiymatlari va h.k.) HAM shu yerda
-        (avvalgi create_menu_item ichida), HAM bot/api/router.py'da
-        (add_menu_item_api ichida) mustaqil, ikki xil ko'rinishda yozilgan
-        edi. Ikkita joy vaqt o'tishi bilan sinxronlashmasdan qolib ketishi
-        (masalan biri yangilanib, ikkinchisi eskirib qolishi) — real
-        xavf edi. Endi qoida yagona manbada, shu yerda.
-        """
-        import uuid
         name_uz = data.get("name_uz") or data.get("name", "")
         return {
             "id": item_id or data.get("id") or str(uuid.uuid4()),
@@ -649,21 +988,34 @@ class DatabaseManager:
                 cat_code = category.get("category_code", "GEN") if category else "GEN"
                 row["product_code"] = await self.generate_product_code(cat_code)
             res = await self._run_sync(self.client.table("menu_items").insert(row).execute)
+            self.invalidate_menu_cache()
             return res.data[0] if res.data else None
         except Exception as e:
             logger.error(f"Error add_menu_item: {e}")
             return None
 
     async def create_menu_item(self, data: dict, created_by: int = 0):
-        # Telegram wizard (bot/handlers/menu_wizard.py) shu nom bilan chaqiradi —
-        # ortiqcha ikkilanish bo'lmasligi uchun bevosita add_menu_item'ga yo'naltiradi.
         return await self.add_menu_item(data, created_by=created_by)
 
     async def update_menu_item(self, item_id: str, data: dict):
         try:
-            # Prevent modifying immutable columns
-            safe_data = {k: v for k, v in data.items() if k not in ("product_code", "id", "created_at")}
-            res = await self._run_sync(self.client.table("menu_items").update(safe_data).eq("id", item_id).execute)
+            allowed_keys = {
+                "category_id", "name_uz", "name_ru", "name_en",
+                "description_uz", "description_ru", "description_en",
+                "price", "image_url", "image_thumb_url", "emoji",
+                "badge", "is_available", "sort_order",
+            }
+            safe_data = {k: v for k, v in data.items() if k in allowed_keys}
+            if not safe_data:
+                return None
+            res = await self._run_sync(
+                self.client.table("menu_items")
+                .update(safe_data)
+                .eq("id", item_id)
+                .eq("is_deleted", False)
+                .execute
+            )
+            self.invalidate_menu_cache()
             return res.data[0] if res.data else None
         except Exception as e:
             logger.error(f"Error update_menu_item: {e}")
@@ -671,66 +1023,48 @@ class DatabaseManager:
 
     async def delete_menu_item(self, item_id: str):
         try:
-            # Perform soft delete by setting is_deleted=True
-            await self._run_sync(
+            res = await self._run_sync(
                 self.client.table("menu_items")
                 .update({
                     "is_deleted": True,
-                    "deleted_at": datetime.utcnow().isoformat(),
-                    "is_available": False
+                    "deleted_at": _utc_now_iso(),
+                    "is_available": False,
                 })
                 .eq("id", item_id)
+                .eq("is_deleted", False)
                 .execute
             )
-            return True
+            self.invalidate_menu_cache()
+            return bool(res.data)
         except Exception as e:
             logger.error(f"Error delete_menu_item: {e}")
             return False
 
-    # PAYMENTS (naqd / karta-kartaga o'tkazma)
+    # PAYMENTS
     async def get_payment_settings(self) -> dict:
-        """Do'konning karta-kartaga o'tkazma uchun rekvizitlarini qaytaradi."""
-        try:
-            res = await self._run_sync(
-                self.client.table("system_settings")
-                    .select("payment_card_number, payment_card_holder")
-                    .eq("id", "foodcity_bot")
-                    .single()
-                    .execute
-            )
-            return res.data or {}
-        except Exception as e:
-            logger.error(f"get_payment_settings() failed: {e}")
-            return {}
+        settings = await self.get_system_settings()
+        return {
+            "payment_card_number": settings.get("payment_card_number"),
+            "payment_card_holder": settings.get("payment_card_holder"),
+        }
 
     async def update_payment_settings(self, card_number: str, card_holder: str) -> bool:
         try:
             await self._run_sync(
                 self.client.table("system_settings")
-                    .update({"payment_card_number": card_number, "payment_card_holder": card_holder})
-                    .eq("id", "foodcity_bot")
-                    .execute
+                .update({"payment_card_number": card_number, "payment_card_holder": card_holder})
+                .eq("id", "foodcity_bot")
+                .execute
             )
+            self.invalidate_settings_cache()
             return True
         except Exception as e:
             logger.error(f"update_payment_settings() failed: {e}")
             return False
 
     async def get_click_and_payme_settings(self) -> dict:
-        """Kafolatli: avval system_settings dan, bo'sh bo'lsa config (.env) dan oladi."""
-        db_settings = {}
-        try:
-            res = await self._run_sync(
-                self.client.table("system_settings")
-                    .select("click_service_id, click_merchant_id, click_secret_key, click_merchant_user_id, payme_merchant_id, payme_secret_key, payme_test_mode")
-                    .eq("id", "foodcity_bot")
-                    .single()
-                    .execute
-            )
-            if res.data:
-                db_settings = res.data
-        except Exception as e:
-            logger.warning(f"get_click_and_payme_settings from DB failed: {e}")
+        """Kafolatli: avval system_settings (cached) dan, bo'sh bo'lsa config (.env) dan oladi."""
+        db_settings = await self.get_system_settings()
 
         return {
             "click_service_id": str(db_settings.get("click_service_id") or config.CLICK_SERVICE_ID or "").strip(),
@@ -739,16 +1073,29 @@ class DatabaseManager:
             "click_merchant_user_id": str(db_settings.get("click_merchant_user_id") or config.CLICK_MERCHANT_USER_ID or "").strip(),
             "payme_merchant_id": str(db_settings.get("payme_merchant_id") or config.PAYME_MERCHANT_ID or "").strip(),
             "payme_secret_key": str(db_settings.get("payme_secret_key") or config.PAYME_SECRET_KEY or "").strip(),
-            "payme_test_mode": bool(db_settings.get("payme_test_mode") if db_settings.get("payme_test_mode") is not None else config.PAYME_TEST_MODE),
+            "payme_test_mode": bool(
+                db_settings.get("payme_test_mode")
+                if db_settings.get("payme_test_mode") is not None
+                else config.PAYME_TEST_MODE
+            ),
         }
 
     async def get_order_by_id(self, order_id: str) -> dict | None:
-        """Buyurtmani to'liq ma'lumotlari bilan qaytaradi."""
+        clean_id = str(order_id or "").replace("%23", "").strip()
+        if not clean_id:
+            return None
         try:
             res = await self._run_sync(
-                self.client.table("orders").select("*").eq("id", order_id).limit(1).execute
+                self.client.table("orders").select("*").eq("id", clean_id).limit(1).execute
             )
-            return res.data[0] if res.data else None
+            if res.data:
+                return res.data[0]
+            # Fallback if stored with/without '#'
+            alt_id = clean_id.lstrip("#") if clean_id.startswith("#") else f"#{clean_id}"
+            res2 = await self._run_sync(
+                self.client.table("orders").select("*").eq("id", alt_id).limit(1).execute
+            )
+            return res2.data[0] if res2.data else None
         except Exception as e:
             logger.error(f"get_order_by_id({order_id}) failed: {e}")
             return None
@@ -757,23 +1104,37 @@ class DatabaseManager:
         try:
             res = await self._run_sync(
                 self.client.table("payment_transactions")
-                    .select("*")
-                    .eq("provider", provider)
-                    .eq("transaction_id", str(transaction_id))
-                    .limit(1)
-                    .execute
+                .select("*")
+                .eq("provider", provider)
+                .eq("transaction_id", str(transaction_id))
+                .limit(1)
+                .execute
             )
             return res.data[0] if res.data else None
         except Exception as e:
             logger.error(f"get_payment_transaction({provider}, {transaction_id}) failed: {e}")
             return None
 
-    async def create_payment_transaction(self, data: dict) -> dict | None:
+    async def get_active_order_transaction(self, order_id: str, provider: str) -> dict | None:
         try:
             res = await self._run_sync(
                 self.client.table("payment_transactions")
-                    .insert(data)
-                    .execute
+                .select("*")
+                .eq("order_id", order_id)
+                .eq("provider", provider)
+                .in_("status", ["created", "prepared", "paid"])
+                .limit(1)
+                .execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"get_active_order_transaction({order_id}, {provider}) failed: {e}")
+            return None
+
+    async def create_payment_transaction(self, data: dict) -> dict | None:
+        try:
+            res = await self._run_sync(
+                self.client.table("payment_transactions").insert(data).execute
             )
             return res.data[0] if res.data else None
         except Exception as e:
@@ -782,13 +1143,13 @@ class DatabaseManager:
 
     async def update_payment_transaction(self, provider: str, transaction_id: str, updates: dict) -> bool:
         try:
-            updates["updated_at"] = datetime.utcnow().isoformat()
+            payload = {**updates, "updated_at": _utc_now_iso()}
             res = await self._run_sync(
                 self.client.table("payment_transactions")
-                    .update(updates)
-                    .eq("provider", provider)
-                    .eq("transaction_id", str(transaction_id))
-                    .execute
+                .update(payload)
+                .eq("provider", provider)
+                .eq("transaction_id", str(transaction_id))
+                .execute
             )
             return bool(res.data)
         except Exception as e:
@@ -796,26 +1157,37 @@ class DatabaseManager:
             return False
 
     async def mark_order_paid(self, order_id: str, provider: str, transaction_id: str) -> bool:
-        """Buyurtmani to'langan deb belgilaydi (atomar va xavfsiz)."""
         try:
-            now_str = datetime.utcnow().isoformat()
+            now_str = _utc_now_iso()
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({
-                        "payment_status": "paid",
-                        "payment_method": provider,
-                        "payment_confirmed_at": now_str,
-                    })
-                    .eq("id", order_id)
-                    .execute
+                .update({
+                    "payment_status": "paid",
+                    "payment_method": provider,
+                    "payment_confirmed_at": now_str,
+                })
+                .eq("id", order_id)
+                .execute
             )
             return bool(res.data)
         except Exception as e:
             logger.error(f"mark_order_paid({order_id}) failed: {e}")
             return False
 
-    async def get_order_owner(self, order_id: str) -> int | None:
-        """Buyurtmaning user_id'sini qaytaradi — mulkchilikni tekshirish uchun."""
+    async def mark_order_payment_cancelled(self, order_id: str) -> bool:
+        try:
+            res = await self._run_sync(
+                self.client.table("orders")
+                .update({"payment_status": "cancelled"})
+                .eq("id", order_id)
+                .execute
+            )
+            return bool(res.data)
+        except Exception as e:
+            logger.error(f"mark_order_payment_cancelled({order_id}) failed: {e}")
+            return False
+
+    async def get_order_owner(self, order_id: str) -> dict | None:
         try:
             res = await self._run_sync(
                 self.client.table("orders").select("user_id, payment_method, payment_status").eq("id", order_id).single().execute
@@ -827,19 +1199,16 @@ class DatabaseManager:
 
     async def save_payment_receipt(self, order_id: str, receipt_url: str) -> bool:
         try:
-            # MUHIM: .neq("payment_status", "paid") — admin allaqachon "to'landi"
-            # deb tasdiqlagan buyurtmaning holatini mijoz qayta chek yuklab
-            # "kutilmoqda"ga qaytarib yubora olmasligi uchun (DB darajasida himoya).
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({
-                        "payment_receipt_url": receipt_url,
-                        "payment_receipt_uploaded_at": datetime.utcnow().isoformat(),
-                        "payment_status": "pending",  # "rad etildi"dan keyin qayta yuklashda yana kutishga qaytadi
-                    })
-                    .eq("id", order_id)
-                    .neq("payment_status", "paid")
-                    .execute
+                .update({
+                    "payment_receipt_url": receipt_url,
+                    "payment_receipt_uploaded_at": _utc_now_iso(),
+                    "payment_status": "pending",
+                })
+                .eq("id", order_id)
+                .neq("payment_status", "paid")
+                .execute
             )
             return bool(res.data)
         except Exception as e:
@@ -848,92 +1217,63 @@ class DatabaseManager:
 
     async def confirm_payment(self, order_id: str, admin_id: int) -> bool:
         try:
-            order_res = await self._run_sync(
-                self.client.table("orders")
-                    .select("id")
-                    .eq("id", order_id)
-                    .limit(1)
-                    .execute
-            )
-            if not order_res.data:
-                return False
-
             confirmed_by = None
             if admin_id > 0:
                 admin_res = await self._run_sync(
-                    self.client.table("users")
-                        .select("id")
-                        .eq("id", admin_id)
-                        .limit(1)
-                        .execute
+                    self.client.table("users").select("id").eq("id", admin_id).limit(1).execute
                 )
                 if admin_res.data:
                     confirmed_by = admin_id
 
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({
-                        "payment_status": "paid",
-                        "payment_confirmed_by": confirmed_by,
-                        "payment_confirmed_at": datetime.utcnow().isoformat(),
-                    })
-                    .eq("id", order_id)
-                    .execute
+                .update({
+                    "payment_status": "paid",
+                    "payment_confirmed_by": confirmed_by,
+                    "payment_confirmed_at": _utc_now_iso(),
+                })
+                .eq("id", order_id)
+                .execute
             )
-            return res is not None
+            return bool(res.data)
         except Exception:
             logger.exception("confirm_payment(%s) failed", order_id)
             raise
 
     async def reject_payment(self, order_id: str, admin_id: int) -> bool:
         try:
-            order_res = await self._run_sync(
-                self.client.table("orders")
-                    .select("id")
-                    .eq("id", order_id)
-                    .limit(1)
-                    .execute
-            )
-            if not order_res.data:
-                return False
-
             confirmed_by = None
             if admin_id > 0:
                 admin_res = await self._run_sync(
-                    self.client.table("users")
-                        .select("id")
-                        .eq("id", admin_id)
-                        .limit(1)
-                        .execute
+                    self.client.table("users").select("id").eq("id", admin_id).limit(1).execute
                 )
                 if admin_res.data:
                     confirmed_by = admin_id
 
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({
-                        "payment_status": "rejected",
-                        "payment_confirmed_by": confirmed_by,
-                        "payment_confirmed_at": datetime.utcnow().isoformat(),
-                    })
-                    .eq("id", order_id)
-                    .execute
+                .update({
+                    "payment_status": "rejected",
+                    "payment_confirmed_by": confirmed_by,
+                    "payment_confirmed_at": _utc_now_iso(),
+                })
+                .eq("id", order_id)
+                .execute
             )
-            return res is not None
+            return bool(res.data)
         except Exception:
             logger.exception("reject_payment(%s) failed", order_id)
             raise
 
-    # ADMIN: COURIERS (yetkazib berish)
+    # ADMIN: COURIERS
     async def get_couriers(self):
-        """role='courier' bo'lgan barcha adminlarni, ism/username bilan qaytaradi."""
         try:
             res = await self._run_sync(
                 self.client.table("admins")
-                    .select("user_id, added_at, users(full_name, username)")
-                    .eq("role", "courier")
-                    .order("added_at", desc=True)
-                    .execute
+                .select("user_id, added_at, users(full_name, username)")
+                .eq("role", "courier")
+                .order("added_at", desc=True)
+                .execute
             )
             return res.data if res.data else []
         except Exception:
@@ -941,17 +1281,17 @@ class DatabaseManager:
             raise
 
     async def add_courier(self, user_id: int, added_by: int) -> tuple[bool, str | None]:
-        """Foydalanuvchini kuryer sifatida qo'shadi.
-        Foydalanuvchi avval botga /start bosgan bo'lishi shart (admins.user_id
-        users(id)ga FK bo'lgani uchun) — aks holda tushunarli xato qaytaradi."""
         try:
             user = await self.get_user(user_id)
             if not user:
                 return False, "Bu foydalanuvchi hali botga /start bosmagan — avval botni ishga tushirsin"
+            existing_role = await self.get_admin_role(user_id)
+            if existing_role in ("superadmin", "admin", "staff"):
+                return False, "Bu foydalanuvchi allaqachon admin roliga ega"
             await self._run_sync(
                 self.client.table("admins")
-                    .upsert({"user_id": user_id, "role": "courier", "added_by": added_by})
-                    .execute
+                .upsert({"user_id": user_id, "role": "courier", "added_by": added_by})
+                .execute
             )
             return True, None
         except Exception as e:
@@ -960,14 +1300,14 @@ class DatabaseManager:
 
     async def remove_courier(self, user_id: int) -> bool:
         try:
-            await self._run_sync(
+            res = await self._run_sync(
                 self.client.table("admins")
-                    .delete()
-                    .eq("user_id", user_id)
-                    .eq("role", "courier")  # faqat courier rolini o'chiradi — boshqa admin turini emas
-                    .execute
+                .delete()
+                .eq("user_id", user_id)
+                .eq("role", "courier")
+                .execute
             )
-            return True
+            return bool(res.data)
         except Exception as e:
             logger.error(f"remove_courier({user_id}) failed: {e}")
             return False
@@ -975,38 +1315,36 @@ class DatabaseManager:
     async def assign_courier(self, order_id: str, courier_id: int) -> bool:
         try:
             order_res = await self._run_sync(
-                self.client.table("orders")
-                    .select("id")
-                    .eq("id", order_id)
-                    .limit(1)
-                    .execute
+                self.client.table("orders").select("id,status").eq("id", order_id).limit(1).execute
             )
             if not order_res.data:
+                return False
+            if order_res.data[0].get("status") in ("delivered", "cancelled"):
                 return False
 
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({
-                        "courier_id": courier_id,
-                        "courier_assigned_at": datetime.utcnow().isoformat(),
-                    })
-                    .eq("id", order_id)
-                    .execute
+                .update({
+                    "courier_id": courier_id,
+                    "courier_assigned_at": _utc_now_iso(),
+                })
+                .eq("id", order_id)
+                .not_.in_("status", ["delivered", "cancelled"])
+                .execute
             )
-            return res is not None
+            return bool(res.data)
         except Exception:
             logger.exception(f"assign_courier({order_id}, {courier_id}) failed")
             raise
 
     async def unassign_courier(self, order_id: str, courier_id: int) -> bool:
-        """Kuryer buyurtmani rad etganda, buyurtmadan kuryerni bo'shatadi."""
         try:
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({"courier_id": None, "courier_assigned_at": None})
-                    .eq("id", order_id)
-                    .eq("courier_id", courier_id)
-                    .execute
+                .update({"courier_id": None, "courier_assigned_at": None})
+                .eq("id", order_id)
+                .eq("courier_id", courier_id)
+                .execute
             )
             return bool(res.data)
         except Exception as e:
@@ -1017,14 +1355,14 @@ class DatabaseManager:
         try:
             res = await self._run_sync(
                 self.client.table("orders")
-                    .select(
-                        "id,user_id,status,courier_id,total,subtotal,delivery_fee,discount,items,delivery_address,location,note,"
-                        "payment_method,payment_status,"
-                        "users!orders_user_id_fkey(full_name,username,phone)"
-                    )
-                    .eq("id", order_id)
-                    .limit(1)
-                    .execute
+                .select(
+                    "id,user_id,status,courier_id,total,subtotal,delivery_fee,discount,items,delivery_address,location,note,"
+                    "payment_method,payment_status,"
+                    "users!orders_user_id_fkey(full_name,username,phone)"
+                )
+                .eq("id", order_id)
+                .limit(1)
+                .execute
             )
             return res.data[0] if res.data else None
         except Exception:
@@ -1032,16 +1370,14 @@ class DatabaseManager:
             raise
 
     async def get_courier_daily_stats(self, courier_id: int):
-        """Kuryerning bugungi yakunlangan buyurtmalari va kassa hisoboti."""
         try:
-            from datetime import date
-            today_iso = date.today().isoformat()
+            today_start = datetime.now(TASHKENT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
             res = await self._run_sync(
                 self.client.table("orders")
-                    .select("id,total,delivery_fee,payment_method,payment_status,status,created_at")
-                    .eq("courier_id", courier_id)
-                    .gte("created_at", f"{today_iso}T00:00:00")
-                    .execute
+                .select("id,total,delivery_fee,payment_method,payment_status,status,created_at")
+                .eq("courier_id", courier_id)
+                .gte("created_at", today_start)
+                .execute
             )
             orders = res.data or []
             delivered = [o for o in orders if o.get("status") == "delivered"]
@@ -1052,7 +1388,7 @@ class DatabaseManager:
                 "delivered_count": len(delivered),
                 "total_orders_today": len(orders),
                 "total_cash_to_deposit": total_cash,
-                "total_delivery_fees": total_delivery_fees
+                "total_delivery_fees": total_delivery_fees,
             }
         except Exception as e:
             logger.error(f"get_courier_daily_stats({courier_id}) failed: {e}")
@@ -1060,19 +1396,18 @@ class DatabaseManager:
                 "delivered_count": 0,
                 "total_orders_today": 0,
                 "total_cash_to_deposit": 0,
-                "total_delivery_fees": 0
+                "total_delivery_fees": 0,
             }
 
     async def get_courier_orders(self, courier_id: int):
-        """Shu kuryerga biriktirilgan, hali yakunlanmagan buyurtmalar (eng yangisi birinchi)."""
         try:
             res = await self._run_sync(
                 self.client.table("orders")
-                    .select("*, users!orders_user_id_fkey(full_name, username, phone)")
-                    .eq("courier_id", courier_id)
-                    .in_("status", ["confirmed", "cooking", "delivering"])
-                    .order("created_at", desc=True)
-                    .execute
+                .select("*, users!orders_user_id_fkey(full_name, username, phone)")
+                .eq("courier_id", courier_id)
+                .in_("status", ["confirmed", "cooking", "delivering"])
+                .order("created_at", desc=True)
+                .execute
             )
             return res.data if res.data else []
         except Exception:
@@ -1080,17 +1415,31 @@ class DatabaseManager:
             raise
 
     async def update_order_status_as_courier(self, order_id: str, courier_id: int, status: str) -> bool:
-        """MUHIM: courier_id filtri bilan bitta atomik so'rov — kuryer FAQAT
-        o'ziga biriktirilgan buyurtmani o'zgartira oladi. Avval o'qib-keyin-
-        yozish (TOCTOU) o'rniga to'g'ridan-to'g'ri shart bilan yangilaydi,
-        shuning uchun poyga holati (race condition) yo'q."""
+        if status not in ("delivering", "delivered"):
+            return False
         try:
+            order = await self.get_order_by_id(order_id)
+            if not order or int(order.get("courier_id") or 0) != int(courier_id):
+                return False
+            if order.get("status") in ("delivered", "cancelled"):
+                return False
+
+            updates: dict = {"status": status}
+            if (
+                status == "delivered"
+                and str(order.get("payment_method") or "cash").lower() == "cash"
+                and order.get("payment_status") != "paid"
+            ):
+                updates["payment_status"] = "paid"
+                updates["payment_confirmed_at"] = _utc_now_iso()
+
             res = await self._run_sync(
                 self.client.table("orders")
-                    .update({"status": status})
-                    .eq("id", order_id)
-                    .eq("courier_id", courier_id)
-                    .execute
+                .update(updates)
+                .eq("id", order_id)
+                .eq("courier_id", courier_id)
+                .not_.in_("status", ["delivered", "cancelled"])
+                .execute
             )
             return bool(res.data)
         except Exception as e:
@@ -1098,25 +1447,42 @@ class DatabaseManager:
             return False
 
     # ADMIN: USERS
-    async def get_all_users(self, search=None):
+    async def get_all_users(self, search=None, limit: int = 50, offset: int = 0):
         try:
+            limit = max(1, min(int(limit), 500))
+            offset = max(0, int(offset))
             query = self.client.table("users").select("*").order("created_at", desc=True)
             if search:
-                # MUHIM: ilgari faqat full_name bo'yicha qidirilardi — admin
-                # @username orqali qidirsa hech narsa topilmasdi. Endi
-                # ikkalasi ham (OR) qidiriladi.
-                safe_search = search.replace(",", " ").replace("%", "")
-                query = query.or_(f"full_name.ilike.%{safe_search}%,username.ilike.%{safe_search}%")
-            res = await self._run_sync(query.limit(50).execute)
+                safe_search = _sanitize_postgrest_search(search)
+                if safe_search:
+                    query = query.or_(
+                        f"full_name.ilike.%{safe_search}%,"
+                        f"username.ilike.%{safe_search}%,"
+                        f"phone.ilike.%{safe_search}%"
+                    )
+            res = await self._run_sync(query.range(offset, offset + limit - 1).execute)
             return res.data if res.data else []
         except Exception as e:
             logger.error(f"get_all_users(search={search!r}) failed: {e}")
             return []
 
+    async def get_all_active_user_ids(self) -> list[int]:
+        """Fetches ALL unblocked user IDs across all pages for full broadcast delivery."""
+        try:
+            rows = await self._fetch_all(
+                lambda: self.client.table("users").select("id").eq("is_blocked", False).order("id")
+            )
+            return [int(r["id"]) for r in rows if r.get("id") is not None]
+        except Exception as e:
+            logger.error(f"get_all_active_user_ids failed: {e}")
+            return []
+
     async def update_user_block(self, user_id: int, is_blocked: bool):
         try:
-            await self._run_sync(self.client.table("users").update({"is_blocked": is_blocked}).eq("id", user_id).execute)
-            return True
+            res = await self._run_sync(
+                self.client.table("users").update({"is_blocked": is_blocked}).eq("id", user_id).execute
+            )
+            return bool(res.data)
         except Exception as e:
             logger.error(f"update_user_block({user_id}, {is_blocked}) failed: {e}")
             return False
@@ -1140,23 +1506,34 @@ class DatabaseManager:
 
     async def delete_coupon(self, coupon_id: str):
         try:
-            await self._run_sync(self.client.table("coupons").delete().eq("id", coupon_id).execute)
-            return True
+            res = await self._run_sync(self.client.table("coupons").delete().eq("id", coupon_id).execute)
+            return bool(res.data)
         except Exception as e:
             logger.error(f"delete_coupon({coupon_id}) failed: {e}")
             return False
 
     # CATEGORY FOUNDATION API
     async def get_categories(self, active_only: bool = False):
-        try:
-            query = self.client.table("categories").select("*")
-            if active_only:
-                query = query.eq("is_active", True)
-            res = await self._run_sync(query.order("sort_order").execute)
-            return res.data if res.data else []
-        except Exception as e:
-            logger.error(f"Error get_categories: {e}")
-            return []
+        cache_key = f"cats:{active_only}"
+        cached = self._categories_cache.get(cache_key)
+        if cached is not None:
+            return cached
+
+        async with self._categories_lock:
+            cached = self._categories_cache.get(cache_key)
+            if cached is not None:
+                return cached
+            try:
+                query = self.client.table("categories").select("*").eq("is_deleted", False)
+                if active_only:
+                    query = query.eq("is_active", True)
+                res = await self._run_sync(query.order("sort_order").execute)
+                data = res.data if res.data else []
+                self._categories_cache[cache_key] = data
+                return data
+            except Exception as e:
+                logger.error(f"Error get_categories: {e}")
+                return []
 
     async def get_category(self, category_id: str):
         try:
@@ -1164,6 +1541,7 @@ class DatabaseManager:
                 self.client.table("categories")
                 .select("*")
                 .eq("id", category_id)
+                .eq("is_deleted", False)
                 .execute
             )
             return res.data[0] if res.data else None
@@ -1172,7 +1550,7 @@ class DatabaseManager:
             return None
 
     # CODE SYSTEM
-    async def generate_product_code(self, category_code: str) -> str:
+    async def generate_product_code(self, category_code: str) -> str | None:
         try:
             res = await self._run_sync(
                 self.client.rpc("generate_product_code", {"p_category_code": category_code.upper()}).execute
@@ -1188,6 +1566,7 @@ class DatabaseManager:
             res = await self._run_sync(
                 self.client.table("menu_items")
                 .select("*")
+                .eq("is_deleted", False)
                 .like("id", f"{short_id}%")
                 .execute
             )
@@ -1202,6 +1581,7 @@ class DatabaseManager:
                 self.client.table("menu_items")
                 .select("*")
                 .eq("product_code", product_code)
+                .eq("is_deleted", False)
                 .execute
             )
             return res.data[0] if res.data else None
@@ -1212,9 +1592,7 @@ class DatabaseManager:
     async def insert_image_record(self, record: dict) -> dict | None:
         try:
             res = await self._run_sync(
-                self.client.table("menu_item_images")
-                .insert(record)
-                .execute
+                self.client.table("menu_item_images").insert(record).execute
             )
             return res.data[0] if res.data else None
         except Exception as e:
@@ -1228,7 +1606,7 @@ class DatabaseManager:
                 .update({
                     "is_active": False,
                     "is_archived": True,
-                    "archived_at": datetime.utcnow().isoformat()
+                    "archived_at": _utc_now_iso(),
                 })
                 .eq("menu_item_id", menu_item_id)
                 .eq("is_active", True)
@@ -1242,25 +1620,25 @@ class DatabaseManager:
 
     async def update_menu_item_image_urls(self, item_id: str, image_url: str, thumb_url: str) -> bool:
         try:
-            await self._run_sync(
+            res = await self._run_sync(
                 self.client.table("menu_items")
                 .update({
                     "image_url": image_url,
                     "image_thumb_url": thumb_url,
-                    "image_updated_at": datetime.utcnow().isoformat()
+                    "image_updated_at": _utc_now_iso(),
                 })
                 .eq("id", item_id)
                 .execute
             )
-            return True
+            self.invalidate_menu_cache()
+            return bool(res.data)
         except Exception as e:
             logger.error(f"Error update_menu_item_image_urls: {e}")
             return False
 
     async def get_archived_images_older_than(self, days: int) -> list[dict]:
         try:
-            from datetime import timedelta
-            cutoff = (datetime.utcnow() - timedelta(days=days)).isoformat()
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
             res = await self._run_sync(
                 self.client.table("menu_item_images")
                 .select("*")
@@ -1280,7 +1658,7 @@ class DatabaseManager:
                 self.client.table("menu_item_images")
                 .update({
                     "is_deleted": True,
-                    "deleted_at": datetime.utcnow().isoformat()
+                    "deleted_at": _utc_now_iso(),
                 })
                 .in_("id", image_ids)
                 .execute
@@ -1299,5 +1677,6 @@ class DatabaseManager:
 
     async def unblock_user(self, user_id: int):
         return await self.update_user_block(user_id, False)
+
 
 db = DatabaseManager()

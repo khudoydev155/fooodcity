@@ -253,6 +253,7 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
     }
 
     async function checkForNewOrders(): Promise<void> {
+      if (document.visibilityState !== 'visible') return;
       try {
         const orders = await apiGet<AdminOrder[]>('/api/admin/orders?status=new&limit=10');
         if (!Array.isArray(orders)) return;

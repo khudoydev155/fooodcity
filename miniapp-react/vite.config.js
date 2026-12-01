@@ -1,6 +1,21 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
+import https from 'node:https';
+import dns from 'node:dns';
+
+const ipv6Agent = new https.Agent({
+  lookup: (hostname, options, callback) => {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
+    }
+    if (hostname.includes('supabase.co')) {
+      return callback(null, [{ address: '2606:4700:440b::ac40:911a', family: 6 }]);
+    }
+    return dns.lookup(hostname, options, callback);
+  }
+});
 
 export default defineConfig({
   plugins: [react()],
@@ -8,7 +23,7 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
-    allowedHosts: ['.loca.lt', '.trycloudflare.com'],
+    allowedHosts: true,
     hmr: process.env.VITE_TUNNEL_HOST
       ? {
           protocol: 'wss',
@@ -18,7 +33,13 @@ export default defineConfig({
       : undefined,
     proxy: {
       '/api': 'http://127.0.0.1:8000',
-      '/health': 'http://127.0.0.1:8000'
+      '/health': 'http://127.0.0.1:8000',
+      '/supabase-proxy': {
+        target: 'https://jciuzrttciqmmnweglpd.supabase.co',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/supabase-proxy/, ''),
+        agent: ipv6Agent
+      }
     }
   },
   build: {

@@ -502,8 +502,10 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
   // Analitika ko'rsatkichlari davriy yangilanadi; buyurtmalar alohida sahifada kuzatiladi.
   useEffect(() => {
     const interval = setInterval(() => {
-      fetchStats();
-      renderAnalytics();
+      if (document.visibilityState === 'visible') {
+        fetchStats();
+        renderAnalytics();
+      }
     }, 30000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1229,7 +1231,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       showToast(isEdit ? 'Muvaffaqiyatli tahrirlandi' : 'Saqlandi', 'success');
       closeModal();
       reload();
-    } catch (err) { showToast('Xatolik!', 'error'); }
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik!', 'error'); }
   };
 
   const setField = (k: keyof MenuFormState) =>
@@ -1688,7 +1690,7 @@ function CouponFormBody({ saveRef, ctx, reload }: {
       showToast('Saqlandi');
       closeModal();
       reload();
-    } catch (err) { showToast('Xatolik! Kupon saqlanmadi', 'error'); }
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik! Kupon saqlanmadi', 'error'); }
   };
 
   return (

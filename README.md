@@ -13,6 +13,153 @@ A production-grade fast food ordering platform built as a white-label SaaS on Te
 - `/bot`: aiogram bot using aiohttp for webhook routing + REST API for the admin dashboard.
 - `/supabase`: SQL initialization scripts (Schema, policies, data).
 
+## Agent va yangi dasturchilar uchun yo'riqnoma
+
+Bu bo'lim loyihani o'zgartirishga kirishadigan kishilar va AI agentlar uchun
+qisqa, amaliy kontekst beradi.
+
+### Loyiha nima qiladi
+
+Food City Telegram ichida ishlovchi restoran buyurtma platformasi. Unda uchta
+asosiy yo'nalish bor:
+
+1. **Mijoz Mini App** — menyuni ko'rish, savat, kupon va loyalty ball,
+   yetkazib berish/olib ketish, buyurtmani kuzatish, baholash va Click/Payme
+   orqali to'lov.
+2. **Admin panel** — buyurtmalar, menu, kuryerlar, kuponlar, foydalanuvchilar,
+   banner/story, broadcast, analitika va to'lov boshqaruvi.
+3. **Telegram bot/backend** — foydalanuvchi holati, admin/kuryer buyruqlari,
+   webhook/polling, REST API, bildirishnomalar va Supabase bilan ishlash.
+
+### Asosiy arxitektura
+
+- `bot/bot.py`: application entry point. aiohttp REST/API server,
+  aiogram dispatcher, webhook, local polling, static dist xizmati va health
+  endpointni ishga tushiradi.
+- `bot/config.py`: Pydantic sozlamalar va startup fail-fast tekshiruvlari.
+- `bot/database.py`: Supabase client, thread-pooled database calls,
+  cachelar, buyurtma va xizmatlar uchun baza funksiyalari.
+- `bot/api/router.py`: mijoz va admin REST endpointlarining asosiy qismi.
+- `bot/api/admin_api.py`, `payments_api.py`, `promo_api.py`: analitika,
+  Click/Payme va promo-content endpointlari.
+- `bot/handlers/`: Telegram message/callback handlerlari:
+  admin, mijoz, kuryer va menu wizard.
+- `bot/middlewares/`: auth, i18n, throttling va license tekshiruvlari.
+- `bot/services/` va `bot/utils/`: payment, image/storage, coupon va loyalty
+  yordamchi qatlamlari.
+- `miniapp-react/src/customer/`: React mijoz Mini App (`App.tsx` asosiy ekran).
+- `miniapp-react/src/admin/`: React admin SPA (`App.tsx`, `views.tsx`,
+  `promotions.tsx`, `courier.tsx`).
+- `miniapp-react/src/*/config.ts` / `api.ts`: frontend API va Telegram/Supabase
+  sozlamalari.
+- `miniapp-react/dist/`: build artefacti. Backend ham mavjud distni statik
+  fayllar sifatida xizmatchi qiladi.
+- `supabase/schema.sql`: bazaviy schema. `migrations/001` dan `009` gacha
+  ketma-ket migrationlar kerak.
+
+Buyurtma oqimi ikki tomonlama himoyalangan: frontend tekshiruvlardan tashqari,
+`create_order_atomic` RPC ichida itemlar, balans, kupon, limit va summalar
+tekshiriladi. Buyurtmani bekor qilish, loyalty va kuponni qaytarish ham bazaviy
+RPC/atomic funksiyalarda bajariladi. Payment webhooklarini o'zgartirayotganda
+imzo, idempotency va dbdagi summani albatta tekshiring.
+
+### Ishga tushirish
+
+Backend va bot bir xil process bo'lib ishlaydi:
+
+```bash
+python -m bot.bot
+```
+
+Lokal polling uchun botdan Telegram webhookini o'zgartirmasdan foydalanish
+mumkin:
+
+```bash
+LOCAL_POLLING=true WEBHOOK_URL="" python -m bot.bot
+```
+
+Ikkinchi terminalda frontend:
+
+```bash
+cd miniapp-react
+npm install
+npm run dev
+```
+
+Frontend `http://127.0.0.1:5173` da, backend odatda `8000` portda ishlaydi.
+Vite `/api`, `/health` va Supabase proxy yo'llarini backendga proksi qiladi.
+Productionda `LOCAL_POLLING=false` bo'lishi kerak.
+
+### Konfiguratsiya qoidalari
+
+- `.env.example` dan `.env` yarating.
+- Asosiy nomlar: `BOT_TOKEN`, `SUPABASE_URL` yoki eski `PROJECT_URL`,
+  `SUPABASE_SERVICE_KEY` yoki `SERVICE_ROLE`, `SUPABASE_ANON_KEY` yoki
+  `ANON_PUBLIC`, `WEBHOOK_URL`, `WEBHOOK_SECRET`, `ADMIN_PIN`,
+  `ADMIN_CHAT_ID`, `SUPERADMIN_IDS`.
+- `.env`, token, Supabase service role yoki payment secretlarini commit
+  qilmang.
+- `ADMIN_PIN` kamida 6 belgili bo'lishi va standart qiymatdan farqli bo'lishi
+  kerak. `111111`, `123456` va `000000` productionda rad etiladi.
+- Supabase migrationlarni raqam tartibida qo'llang: 001–009.
+- Migration `009` atomic order ID, server-side order validation, atomic admin
+  cancellation, RLS hardening va analitika/courier indekslarini o'rnatadi.
+- Payment secretlarini logga chiqarmang va frontendga service role bermang.
+
+### O'zgarish qilish tartibi
+
+1. Birinchi navbatda tegishli qatlamni aniqlang:
+   - Telegram oqimi → `bot/handlers`
+   - REST/API → `bot/api`
+   - DB/RPC/cache → `bot/database.py` va `supabase/migrations`
+   - mijoz UI → `miniapp-react/src/customer`
+   - admin UI → `miniapp-react/src/admin`
+2. Xizmat va UI nomenklaturasi mavjud kabilaricha qolishini saqlang:
+   statuslar `new`, `confirmed`, `cooking`, `delivering`, `delivered`,
+   `cancelled`; til kodlari `uz`, `ru`, `en`; paymentlar `cash`, `click`,
+   `payme`.
+3. Buyurtma, kupon yoki ballni o'zgartiradigan logikani faqat frontendda emas,
+   backend RPC/baza darajasida ham atomik bajaring.
+4. API response va admin role (`superadmin`, `admin`, `staff`) xavfsizligini
+   saqlang. Admin PIN sessiyasi `users` yozuviga ulanmaydi.
+5. Supabase jadvali yoki RPC o'zgarsa, avval migration qo'shing; migrationni
+   tayyor schema/seed bilan adashtirmang.
+6. Frontend o'zgarsa, odatda source fayllarni tahrirlang. `dist/` ni qo'lda
+   tahrirlamang; build keyin `dist/`ni yangilaydi.
+
+### Tekshiruvlar
+
+O'zgartirilgan sohaga mos eng kichik tekshiruvni bajaring:
+
+```bash
+# Python syntax
+python -m compileall -q bot
+
+# Frontend type check
+cd miniapp-react
+npm run typecheck
+npm run build
+
+# Backend health
+curl http://127.0.0.1:8000/health
+```
+
+Loyihada hozircha alohida Python test suite/JS test script mavjud emas.
+Shuning uchun payment, order, cancellation, auth va migrations o'zgarishlarini
+Supabase test project yoki ma'lum `.env` bilan real oqimda tekshirish kerak.
+
+### Tahrirlashda e'tibor
+
+- Ishchi daraxt allaqachon o'zgargan fayllarga ega bo'lishi mumkin; faqat
+  vazifaga tegishli fayllarni o'zgartiring va ularning mavjud ishlanmalarini
+  saqlang.
+- `dist/` deployment artefacti: avtomatik build natijasini commit qilish
+  kerakmi yoki yo'qmi avval task kontekstini tekshiring.
+- `node_modules/`, `.venv/` va log/credential fayllarini versiya nazoratiga
+  qo'shmang.
+- Server konfiguratsiyasi va migrationlar Supabase'dan tashqari deploy
+  muhitida ham mos bo'lishi shart.
+
 ## Deployment
 
 1. **Supabase Setup**:

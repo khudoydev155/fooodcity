@@ -1,16 +1,36 @@
+import asyncio
 import logging
+from datetime import datetime
 from html import escape
 from urllib.parse import quote
-from datetime import datetime
-from aiogram import Router, F, Bot
-from aiogram.types import CallbackQuery, Message, InlineKeyboardMarkup, InlineKeyboardButton
+
+from aiogram import Bot, F, Router
 from aiogram.filters import Command
-from bot.database import db
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
 from bot.config import config
+from bot.database import TASHKENT_TZ, db
+from bot.middlewares.auth import get_cached_role, is_admin
 
 logger = logging.getLogger(__name__)
 
 router = Router()
+
+
+async def _authorize_courier_action(user_id: int, order: dict) -> tuple[bool, bool]:
+    """
+    Returns (is_allowed, is_admin_override).
+    Prevents arbitrary Telegram users from hijacking unassigned or another courier's orders.
+    """
+    if await is_admin(user_id):
+        return True, True
+    role = await get_cached_role(user_id)
+    if role != "courier":
+        return False, False
+    assigned_courier_id = order.get("courier_id")
+    if assigned_courier_id is None or int(assigned_courier_id) != int(user_id):
+        return False, False
+    return True, False
 
 
 def build_nav_urls(location: dict | None) -> tuple[str, str]:
@@ -19,7 +39,7 @@ def build_nav_urls(location: dict | None) -> tuple[str, str]:
         return "", ""
     lat = location.get("lat") or location.get("latitude")
     lon = location.get("lon") or location.get("longitude")
-    if not lat or not lon:
+    if lat is None or lon is None:
         return "", ""
     yandex_url = f"https://yandex.uz/maps/?rtext=~{lat},{lon}&rtt=auto"
     google_url = f"https://www.google.com/maps/dir/?api=1&destination={lat},{lon}"
@@ -44,7 +64,6 @@ def build_courier_message_text(order: dict, stage: str = "assigned") -> str:
 
     address = str(order.get("delivery_address") or "Olib ketish").strip()
 
-    # Bosqich sarlavhalari
     stage_headers = {
         "assigned": "🛵 <b>Sizga yangi buyurtma biriktirildi!</b>",
         "delivering": "🚚 <b>Buyurtma yo'lda (Yetkazilmoqda)</b>",
@@ -54,11 +73,10 @@ def build_courier_message_text(order: dict, stage: str = "assigned") -> str:
     }
     header = stage_headers.get(stage, "📦 <b>Buyurtma ma'lumotlari</b>")
 
-    # Taomlar ro'yxati
     items_list = []
     for item in order.get("items") or []:
         name = escape(str(item.get("name_uz") or item.get("name") or "Taom"))
-        qty = item.get("qty") or item.get("quantity") or 1
+        qty = int(item.get("qty") or item.get("quantity") or 1)
         price = int(float(item.get("price") or 0))
         items_list.append(f"• {name} x{qty} — {price * qty:,} so'm")
     items_text = "\n".join(items_list) if items_list else "<i>(Taomlar ko'rsatilmagan)</i>"
@@ -82,7 +100,7 @@ def build_courier_message_text(order: dict, stage: str = "assigned") -> str:
 
     text = (
         f"{header}\n\n"
-        f"🔖 Buyurtma: <code>#{order.get('id')}</code>\n"
+        f"🔖 Buyurtma: <code>#{escape(str(order.get('id') or ''))}</code>\n"
         f"👤 Mijoz: <b>{customer_name}</b>\n"
         f"📞 Telefon: {phone_html}\n"
         f"📍 Manzil: <b>{escape(address)}</b>\n"
@@ -92,24 +110,20 @@ def build_courier_message_text(order: dict, stage: str = "assigned") -> str:
     )
     if discount > 0:
         text += f"🎁 Chegirma: -{discount:,} so'm\n"
-    text += (
-        f"💰 <b>Jami to'lov: {total:,} so'm</b>\n\n"
-        f"{payment_badge}"
-    )
+    text += f"💰 <b>Jami to'lov: {total:,} so'm</b>\n\n{payment_badge}"
 
     if stage == "delivered":
-        now_time = datetime.now().strftime("%H:%M")
+        now_time = datetime.now(TASHKENT_TZ).strftime("%H:%M")
         text += f"\n\n⏰ Yetkazilgan vaqt: <b>{now_time}</b>"
 
     return text
 
 
 def build_courier_keyboard(order: dict, stage: str = "assigned") -> InlineKeyboardMarkup | None:
-    """Har bir bosqich uchun kuryerga mos Inline Keyboard qaytaradi."""
     if stage in ("delivered", "rejected"):
         return None
 
-    order_id = str(order.get("id"))
+    order_id = str(order.get("id")).lstrip("#")
     customer = order.get("users") or {}
     username = str(customer.get("username") or "").strip()
     location = order.get("location")
@@ -118,36 +132,22 @@ def build_courier_keyboard(order: dict, stage: str = "assigned") -> InlineKeyboa
     keyboard = []
 
     if stage == "assigned":
-        # 1-Bosqich: Qabul qilish yoki Rad etish
         keyboard.append([
             InlineKeyboardButton(text="✅ Qabul qilish", callback_data=f"cr_acc_{order_id}"),
-            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"cr_rej_{order_id}")
+            InlineKeyboardButton(text="❌ Rad etish", callback_data=f"cr_rej_{order_id}"),
         ])
         if yandex_url:
-            keyboard.append([
-                InlineKeyboardButton(text="🗺 Xaritada ko'rish", url=yandex_url)
-            ])
+            keyboard.append([InlineKeyboardButton(text="🗺 Xaritada ko'rish", url=yandex_url)])
 
     elif stage == "delivering":
-        # 2-Bosqich: Yo'lda — Navigatsiya va yetib borganlik
-        row1 = []
         if yandex_url:
-            row1.append(InlineKeyboardButton(text="🗺 Yandex Navigator", url=yandex_url))
-        if row1:
-            keyboard.append(row1)
-
-        keyboard.append([
-            InlineKeyboardButton(text="📍 Manzilga yetib bordim", callback_data=f"cr_arr_{order_id}")
-        ])
-
+            keyboard.append([InlineKeyboardButton(text="🗺 Yandex Navigator", url=yandex_url)])
+        keyboard.append([InlineKeyboardButton(text="📍 Manzilga yetib bordim", callback_data=f"cr_arr_{order_id}")])
         if username:
             clean_user = username.lstrip("@")
-            keyboard.append([
-                InlineKeyboardButton(text="💬 Mijoz bilan Telegramda yozish", url=f"https://t.me/{clean_user}")
-            ])
+            keyboard.append([InlineKeyboardButton(text="💬 Mijoz bilan Telegramda yozish", url=f"https://t.me/{clean_user}")])
 
     elif stage == "arrived":
-        # 3-Bosqich: Yetib keldi — Pul olish / Yakunlash
         total = int(float(order.get("total") or 0))
         payment_method = str(order.get("payment_method") or "cash").lower()
         payment_status = str(order.get("payment_status") or "pending").lower()
@@ -157,20 +157,12 @@ def build_courier_keyboard(order: dict, stage: str = "assigned") -> InlineKeyboa
         else:
             btn_text = f"💵 {total:,} so'm olindi va topshirildi"
 
-        keyboard.append([
-            InlineKeyboardButton(text=btn_text, callback_data=f"cr_del_{order_id}")
-        ])
-
+        keyboard.append([InlineKeyboardButton(text=btn_text, callback_data=f"cr_del_{order_id}")])
         if yandex_url:
-            keyboard.append([
-                InlineKeyboardButton(text="🗺 Xarita", url=yandex_url)
-            ])
-
+            keyboard.append([InlineKeyboardButton(text="🗺 Xarita", url=yandex_url)])
         if username:
             clean_user = username.lstrip("@")
-            keyboard.append([
-                InlineKeyboardButton(text="💬 Mijoz bilan Telegramda yozish", url=f"https://t.me/{clean_user}")
-            ])
+            keyboard.append([InlineKeyboardButton(text="💬 Mijoz bilan Telegramda yozish", url=f"https://t.me/{clean_user}")])
 
     return InlineKeyboardMarkup(inline_keyboard=keyboard) if keyboard else None
 
@@ -179,7 +171,7 @@ def build_courier_keyboard(order: dict, stage: str = "assigned") -> InlineKeyboa
 
 @router.callback_query(F.data.startswith("cr_acc_"))
 async def handle_courier_accept(call: CallbackQuery, bot: Bot):
-    order_id = call.data.replace("cr_acc_", "")
+    order_id = call.data.replace("cr_acc_", "", 1).lstrip("#")
     user_id = call.from_user.id
 
     order = await db.get_order_for_courier_notification(order_id)
@@ -187,36 +179,40 @@ async def handle_courier_accept(call: CallbackQuery, bot: Bot):
         await call.answer("❌ Buyurtma topilmadi!", show_alert=True)
         return
 
-    # Kuryer o'ziga biriktirilganini tekshirish
-    assigned_courier_id = order.get("courier_id")
-    if assigned_courier_id and int(assigned_courier_id) != user_id:
+    allowed, is_adm = await _authorize_courier_action(user_id, order)
+    if not allowed:
         await call.answer("⚠️ Bu buyurtma sizga biriktirilmagan!", show_alert=True)
         return
 
-    # Statusni delivering ga o'tkazish
-    success = await db.update_order_status_as_courier(order_id, user_id, "delivering")
+    if order.get("status") in ("delivered", "cancelled"):
+        await call.answer("⚠️ Bu buyurtma allaqachon yakunlangan.", show_alert=True)
+        return
+
+    if is_adm and int(order.get("courier_id") or 0) != user_id:
+        success = await db.update_order_status(order["id"], "delivering")
+    else:
+        success = await db.update_order_status_as_courier(order["id"], user_id, "delivering")
+
     if not success:
-        # Admin bo'lishi ham mumkin
-        await db.update_order_status(order_id, "delivering")
+        await call.answer("❌ Statusni yangilab bo'lmadi!", show_alert=True)
+        return
 
     order["status"] = "delivering"
 
-    # Mijozga avtomatik bildirishnoma
     customer_id = order.get("user_id")
     if customer_id:
         try:
             await bot.send_message(
                 customer_id,
                 f"🛵 <b>Kuryerimiz yo'lga chiqdi!</b>\n\n"
-                f"🔖 Buyurtma: <code>#{order_id}</code>\n"
+                f"🔖 Buyurtma: <code>#{escape(order_id)}</code>\n"
                 f"Kuryer taomlarni olib sizning manzilingiz tomon harakatlanmoqda. "
                 f"Iltimos, telefoningizga e'tiborli bo'ling.",
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
         except Exception as e:
             logger.debug("Failed to notify customer on courier accept: %s", e)
 
-    # Kuryer xabarini 2-bosqichga (delivering) o'tkazish
     new_text = build_courier_message_text(order, stage="delivering")
     new_kb = build_courier_keyboard(order, stage="delivering")
     try:
@@ -229,7 +225,7 @@ async def handle_courier_accept(call: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("cr_rej_"))
 async def handle_courier_reject(call: CallbackQuery, bot: Bot):
-    order_id = call.data.replace("cr_rej_", "")
+    order_id = call.data.replace("cr_rej_", "", 1).lstrip("#")
     user_id = call.from_user.id
 
     order = await db.get_order_for_courier_notification(order_id)
@@ -237,21 +233,23 @@ async def handle_courier_reject(call: CallbackQuery, bot: Bot):
         await call.answer("❌ Buyurtma topilmadi!", show_alert=True)
         return
 
-    # Buyurtmadan kuryerni yechish
-    await db.unassign_courier(order_id, user_id)
+    allowed, _ = await _authorize_courier_action(user_id, order)
+    if not allowed:
+        await call.answer("⚠️ Bu buyurtma sizga biriktirilmagan!", show_alert=True)
+        return
 
-    # Kuryer xabarini yangilash
+    await db.unassign_courier(order["id"], int(order.get("courier_id") or user_id))
+
     new_text = build_courier_message_text(order, stage="rejected")
     try:
         await call.message.edit_text(new_text, reply_markup=None, parse_mode="HTML")
     except Exception as e:
         logger.warning("Edit message on cr_rej failed: %s", e)
 
-    # Adminga ogohlantirish yuborish
     if config.ADMIN_CHAT_ID:
         admin_alert = (
             f"⚠️ <b>Kuryer buyurtmani rad etdi!</b>\n\n"
-            f"🔖 Buyurtma: <code>#{order_id}</code>\n"
+            f"🔖 Buyurtma: <code>#{escape(order_id)}</code>\n"
             f"👤 Kuryer: <b>{escape(call.from_user.full_name)}</b>\n\n"
             f"👉 Iltimos, admin paneldan ushbu buyurtmaga boshqa kuryer biriktiring."
         )
@@ -265,7 +263,7 @@ async def handle_courier_reject(call: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("cr_arr_"))
 async def handle_courier_arrived(call: CallbackQuery, bot: Bot):
-    order_id = call.data.replace("cr_arr_", "")
+    order_id = call.data.replace("cr_arr_", "", 1).lstrip("#")
     user_id = call.from_user.id
 
     order = await db.get_order_for_courier_notification(order_id)
@@ -273,21 +271,28 @@ async def handle_courier_arrived(call: CallbackQuery, bot: Bot):
         await call.answer("❌ Buyurtma topilmadi!", show_alert=True)
         return
 
-    # Mijozga darhol xabar
+    allowed, _ = await _authorize_courier_action(user_id, order)
+    if not allowed:
+        await call.answer("⚠️ Bu buyurtma sizga biriktirilmagan!", show_alert=True)
+        return
+
+    if order.get("status") in ("delivered", "cancelled"):
+        await call.answer("⚠️ Bu buyurtma allaqachon yakunlangan.", show_alert=True)
+        return
+
     customer_id = order.get("user_id")
     if customer_id:
         try:
             await bot.send_message(
                 customer_id,
                 f"🔔 <b>Kuryer yetib keldi!</b>\n\n"
-                f"🔖 Buyurtma: <code>#{order_id}</code>\n"
+                f"🔖 Buyurtma: <code>#{escape(order_id)}</code>\n"
                 f"Kuryerimiz siz ko'rsatgan manzilga yetib keldi. Iltimos, buyurtmangizni qabul qilib oling.",
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
         except Exception as e:
             logger.debug("Failed to notify customer on courier arrived: %s", e)
 
-    # Kuryer xabarini 3-bosqichga (arrived) o'tkazish
     new_text = build_courier_message_text(order, stage="arrived")
     new_kb = build_courier_keyboard(order, stage="arrived")
     try:
@@ -300,7 +305,7 @@ async def handle_courier_arrived(call: CallbackQuery, bot: Bot):
 
 @router.callback_query(F.data.startswith("cr_del_"))
 async def handle_courier_delivered(call: CallbackQuery, bot: Bot):
-    order_id = call.data.replace("cr_del_", "")
+    order_id = call.data.replace("cr_del_", "", 1).lstrip("#")
     user_id = call.from_user.id
 
     order = await db.get_order_for_courier_notification(order_id)
@@ -308,34 +313,47 @@ async def handle_courier_delivered(call: CallbackQuery, bot: Bot):
         await call.answer("❌ Buyurtma topilmadi!", show_alert=True)
         return
 
-    # Statusni delivered ga o'tkazish
-    success = await db.update_order_status_as_courier(order_id, user_id, "delivered")
+    allowed, is_adm = await _authorize_courier_action(user_id, order)
+    if not allowed:
+        await call.answer("⚠️ Bu buyurtma sizga biriktirilmagan!", show_alert=True)
+        return
+
+    if order.get("status") in ("delivered", "cancelled"):
+        await call.answer("⚠️ Bu buyurtma allaqachon yakunlangan.", show_alert=True)
+        return
+
+    if is_adm and int(order.get("courier_id") or 0) != user_id:
+        success = await db.update_order_status(order["id"], "delivered")
+    else:
+        success = await db.update_order_status_as_courier(order["id"], user_id, "delivered")
+
     if not success:
-        await db.update_order_status(order_id, "delivered")
+        await call.answer("❌ Buyurtmani yakunlab bo'lmadi!", show_alert=True)
+        return
 
     order["status"] = "delivered"
+    if str(order.get("payment_method") or "cash").lower() == "cash":
+        order["payment_status"] = "paid"
 
-    # Mijozga reyting baholash xabari
     customer_id = order.get("user_id")
     if customer_id:
         rating_kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="⭐⭐⭐⭐⭐ Ajoyib!", callback_data=f"rate_{order_id.replace('#', 'ORD')}_5")],
-            [InlineKeyboardButton(text="👍 Yaxshi", callback_data=f"rate_{order_id.replace('#', 'ORD')}_4")],
-            [InlineKeyboardButton(text="👎 Yomon", callback_data=f"rate_{order_id.replace('#', 'ORD')}_1")]
+            [InlineKeyboardButton(text="⭐⭐⭐⭐⭐ Ajoyib!", callback_data=f"rate_{order_id}_5")],
+            [InlineKeyboardButton(text="👍 Yaxshi", callback_data=f"rate_{order_id}_4")],
+            [InlineKeyboardButton(text="👎 Yomon", callback_data=f"rate_{order_id}_1")],
         ])
         try:
             await bot.send_message(
                 customer_id,
                 f"✅ <b>Buyurtmangiz yetkazildi!</b>\n\n"
-                f"🔖 Buyurtma: <code>#{order_id}</code>\n"
+                f"🔖 Buyurtma: <code>#{escape(order_id)}</code>\n"
                 f"Yoqimli ishtaha! Bizning xizmatimizni baholang:",
                 reply_markup=rating_kb,
-                parse_mode="HTML"
+                parse_mode="HTML",
             )
         except Exception as e:
             logger.debug("Failed to notify customer on delivered: %s", e)
 
-    # Kuryer xabarini 4-bosqichga (delivered) o'tkazish va barcha tugmalarni olib tashlash
     new_text = build_courier_message_text(order, stage="delivered")
     try:
         await call.message.edit_text(new_text, reply_markup=None, parse_mode="HTML", disable_web_page_preview=True)
@@ -350,13 +368,15 @@ async def handle_courier_delivered(call: CallbackQuery, bot: Bot):
 @router.message(Command("kassa", "hisobot", "courier"))
 async def cmd_courier_stats(message: Message):
     user_id = message.from_user.id
-    couriers = await db.get_couriers()
-    if not any(int(c.get("user_id", 0)) == user_id for c in couriers):
+    role = await get_cached_role(user_id)
+    if role not in ("courier", "admin", "superadmin"):
         await message.answer("Siz kuryerlar ro'yxatida emassiz.")
         return
 
-    stats = await db.get_courier_daily_stats(user_id)
-    active_orders = await db.get_courier_orders(user_id)
+    stats, active_orders = await asyncio.gather(
+        db.get_courier_daily_stats(user_id),
+        db.get_courier_orders(user_id),
+    )
 
     text = (
         f"📊 <b>Kuryer hisoboti (Bugun)</b>\n\n"
@@ -364,7 +384,7 @@ async def cmd_courier_stats(message: Message):
         f"✅ <b>Yetkazilgan buyurtmalar:</b> {stats['delivered_count']} ta\n"
         f"💵 <b>Kassaga topshiriladigan naqd pul:</b> {stats['total_cash_to_deposit']:,} so'm\n"
     )
-    if stats['total_delivery_fees'] > 0:
+    if stats["total_delivery_fees"] > 0:
         text += f"📦 <b>Jami yetkazish to'lovlari:</b> {stats['total_delivery_fees']:,} so'm\n"
 
     await message.answer(text, parse_mode="HTML")

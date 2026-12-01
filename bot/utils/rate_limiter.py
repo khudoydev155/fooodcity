@@ -1,53 +1,65 @@
 """
-Oddiy, xotirada (in-memory) ishlovchi rate limiter.
-
-MUHIM TARIX: bu fayl ilgari to'liq bo'sh stub edi —
-``rate_limit_middleware`` hech narsa qilmasdan to'g'ridan-to'g'ri
-``handler``ga o'tkazib yuborardi. Ya'ni loyihada "rate limiting bor"
-degan taassurot bo'lsa-da, aslida HECH QANDAY cheklov ishlamas edi
-(masalan /api/auth/pin'ni brute-force qilish, yoki /api/orders'ga
-spam yuborish mumkin edi).
-
-Bu yerdagi yechim bitta process ichida ishlaydi (Railway'da odatda
-bitta worker). Ko'p-instance deploy qilinsa, buni Redis-based
-limiter bilan almashtirish kerak bo'ladi — hozircha loyiha
-ko'lamiga mos, sodda va yetarli.
+In-memory sliding-window rate limiter with Telegram user keying for CGNAT safety,
+proxy-safe IP extraction, and bounded memory.
 """
-import time
 import logging
-from collections import defaultdict, deque
+import time
+from collections import OrderedDict, deque
 from aiohttp import web
 
 logger = logging.getLogger(__name__)
 
-# path prefiksi -> (oyna_soniyalarda, oyna_ichidagi_maksimal_so'rov)
-# Eng maxsus (uzun) prefiks avval tekshiriladi.
+_EXEMPT_PREFIXES = (
+    "/health",
+    "/webhook/",
+    "/api/payments/click/",
+    "/api/payments/payme",
+)
+
+# Specific prefix -> (window_seconds, max_requests)
 _RULES = [
-    ("/api/auth/pin", 60, 5),        # PIN brute-force'dan himoya
-    ("/api/auth/verify", 60, 10),
-    ("/api/orders", 60, 10),         # spam-buyurtmalardan himoya
-    ("/api/order/", 60, 30),         # status polling — biroz keng
-    ("/api/coupon/validate", 60, 20),
-    ("/api/admin/", 60, 120),        # admin panel — issiq bo'lishi mumkin
+    ("/api/auth/pin", 60, 5),           # strict PIN brute-force protection (always IP-keyed)
+    ("/api/auth/verify", 60, 15),
+    ("/api/orders", 60, 20),            # 20 orders/min per verified Telegram user (or IP if unauth)
+    ("/api/coupon/validate", 60, 25),
+    ("/api/order/", 60, 60),
+    ("/api/admin/", 60, 180),
+    ("/api/courier/", 60, 120),
+    ("/api/menu", 60, 1000),            # cached endpoint; safe for high CGNAT bursts
+    ("/api/promotions", 60, 1000),      # cached endpoint
+    ("/api/payments/methods", 60, 1000),
 ]
 _DEFAULT_WINDOW_SECONDS = 60
-_DEFAULT_MAX_REQUESTS = 60
+_DEFAULT_MAX_REQUESTS = 180
 
-# {(ip, rule_key): deque[timestamp, ...]}
-_hits = defaultdict(deque)
-
-# Xotira o'sib ketmasligi uchun vaqti-vaqti bilan eski yozuvlarni tozalaymiz.
+_MAX_TRACKED_KEYS = 25000
+_hits: OrderedDict[tuple[str, str], deque[float]] = OrderedDict()
 _last_cleanup = 0.0
-_CLEANUP_INTERVAL = 300  # 5 daqiqada bir
+_CLEANUP_INTERVAL = 180
 
 
 def _client_ip(request: web.Request) -> str:
-    # Railway/har qanday reverse-proxy ortida X-Forwarded-For ishlatiladi.
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip:
+        return real_ip.strip()
     xff = request.headers.get("X-Forwarded-For")
     if xff:
-        return xff.split(",")[0].strip()
-    peername = request.remote
-    return peername or "unknown"
+        parts = [p.strip() for p in xff.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
+    return request.remote or "unknown"
+
+
+def _rate_subject(request: web.Request, rule_key: str) -> str:
+    # Auth endpoints must always remain IP-rate-limited
+    if rule_key not in ("/api/auth/pin", "/api/auth/verify"):
+        admin_payload = request.get("admin_payload")
+        if isinstance(admin_payload, dict) and admin_payload.get("id") is not None:
+            return f"adm:{admin_payload['id']}:{admin_payload.get('role', '')}"
+        tg_uid = request.get("tg_user_id")
+        if tg_uid:
+            return f"tg:{tg_uid}"
+    return _client_ip(request)
 
 
 def _rule_for(path: str):
@@ -59,39 +71,51 @@ def _rule_for(path: str):
 
 def _cleanup(now: float) -> None:
     global _last_cleanup
-    if now - _last_cleanup < _CLEANUP_INTERVAL:
+    if now - _last_cleanup < _CLEANUP_INTERVAL and len(_hits) < _MAX_TRACKED_KEYS:
         return
     _last_cleanup = now
     stale_keys = []
     for key, hits in _hits.items():
-        while hits and now - hits[0] > 3600:  # 1 soatdan eski
+        while hits and now - hits[0] > 3600:
             hits.popleft()
         if not hits:
             stale_keys.append(key)
     for key in stale_keys:
         _hits.pop(key, None)
 
+    while len(_hits) >= _MAX_TRACKED_KEYS:
+        _hits.popitem(last=False)
+
 
 @web.middleware
 async def rate_limit_middleware(request: web.Request, handler):
-    path = request.path
-    rule_key, window, limit = _rule_for(path)
+    if request.method == "OPTIONS":
+        return await handler(request)
 
-    ip = _client_ip(request)
+    path = request.path
+    if any(path.startswith(prefix) for prefix in _EXEMPT_PREFIXES):
+        return await handler(request)
+
+    rule_key, window, limit = _rule_for(path)
+    subject = _rate_subject(request, rule_key)
     now = time.monotonic()
     _cleanup(now)
 
-    key = (ip, rule_key)
-    hits = _hits[key]
+    key = (subject, rule_key)
+    hits = _hits.get(key)
+    if hits is None:
+        hits = deque()
+        _hits[key] = hits
+    else:
+        _hits.move_to_end(key)
 
-    # Oynadan tashqarigi eski urinishlarni olib tashlaymiz
     while hits and now - hits[0] > window:
         hits.popleft()
 
     if len(hits) >= limit:
         logger.warning(
-            "rate_limit.blocked ip=%s path=%s rule=%s hits=%d limit=%d",
-            ip, path, rule_key, len(hits), limit,
+            "rate_limit.blocked subject=%s path=%s rule=%s hits=%d limit=%d",
+            subject, path, rule_key, len(hits), limit,
         )
         return web.json_response(
             {"error": "Juda ko'p so'rov. Birozdan so'ng qayta urinib ko'ring."},

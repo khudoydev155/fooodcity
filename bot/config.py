@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     WEBHOOK_SECRET: str = "default_secret"
     LOCAL_API_ONLY: bool = False
     LOCAL_POLLING: bool = False
+    FORCE_SUPABASE_IPV6: bool = False
+    ALLOWED_CORS_ORIGINS: List[str] = []
 
     # ── Admin ──────────────────────────────────────────────────
     ADMIN_CHAT_ID: int = 0
@@ -27,6 +29,7 @@ class Settings(BaseSettings):
     LOYALTY_POINTS_VALUE: int = 10
     DELIVERY_FEE: int = 15000
     PORT: int = 8000
+    DB_THREAD_WORKERS: int = 64
 
     # ── Click & Payme Payment Settings ─────────────────────────
     CLICK_SERVICE_ID: str = ""
@@ -105,10 +108,10 @@ def validate_startup_config(cfg: "Settings") -> None:
             "buni maxfiy, tasodifiy qatorga almashtiring, aks holda "
             "webhook xavfsizlik tekshiruvi ishlamaydi"
         )
-    if cfg.ADMIN_PIN == "111111":
+    if cfg.ADMIN_PIN in ("111111", "123456", "000000") or len(cfg.ADMIN_PIN.strip()) < 6:
         errors.append(
-            "ADMIN_PIN hali standart qiymatda ('111111') — bu admin "
-            "panelni himoyasiz qoldiradi, .env orqali kuchli PIN o'rnating"
+            "ADMIN_PIN hali standart yoki zaif qiymatda ('111111'/'123456'/'000000' yoki <6 belgi) — "
+            "bu admin panelni himoyasiz qoldiradi, .env orqali kuchli 6+ belgili PIN o'rnating"
         )
 
     if errors:
