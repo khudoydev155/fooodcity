@@ -20,6 +20,13 @@ _EXEMPT_PREFIXES = (
 _RULES = [
     ("/api/auth/pin", 60, 5),           # strict PIN brute-force protection (always IP-keyed)
     ("/api/auth/verify", 60, 15),
+    ("/api/web/auth/start", 60, 10),    # strict IP-keyed nonce issuance limit
+    ("/api/web/auth/status", 60, 60),
+    ("/api/web/auth/telegram", 60, 15),
+    ("/api/web/quote", 60, 60),
+    ("/api/web/orders", 60, 20),
+    ("/api/web/user/", 60, 60),
+    ("/api/public/", 60, 1000),
     ("/api/orders", 60, 20),            # 20 orders/min per verified Telegram user (or IP if unauth)
     ("/api/coupon/validate", 60, 25),
     ("/api/order/", 60, 60),
@@ -52,13 +59,22 @@ def _client_ip(request: web.Request) -> str:
 
 def _rate_subject(request: web.Request, rule_key: str) -> str:
     # Auth endpoints must always remain IP-rate-limited
-    if rule_key not in ("/api/auth/pin", "/api/auth/verify"):
+    if rule_key not in (
+        "/api/auth/pin",
+        "/api/auth/verify",
+        "/api/web/auth/start",
+        "/api/web/auth/status",
+        "/api/web/auth/telegram",
+    ):
         admin_payload = request.get("admin_payload")
         if isinstance(admin_payload, dict) and admin_payload.get("id") is not None:
             return f"adm:{admin_payload['id']}:{admin_payload.get('role', '')}"
         tg_uid = request.get("tg_user_id")
         if tg_uid:
             return f"tg:{tg_uid}"
+        web_uid = request.get("web_user_id")
+        if web_uid:
+            return f"web:{web_uid}"
     return _client_ip(request)
 
 

@@ -1,10 +1,12 @@
+import json
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import List
+from typing import Any, Dict, List
 
 
 class Settings(BaseSettings):
     # ── Core ──────────────────────────────────────────────────
     BOT_TOKEN: str = ""
+    BOT_USERNAME: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
     SUPABASE_ANON_KEY: str = ""
@@ -12,12 +14,37 @@ class Settings(BaseSettings):
     # ── App URLs ───────────────────────────────────────────────
     MINI_APP_URL: str = ""
     ADMIN_PANEL_URL: str = ""
+    WEB_APP_URL: str = ""
     WEBHOOK_URL: str = ""
     WEBHOOK_SECRET: str = "default_secret"
     LOCAL_API_ONLY: bool = False
     LOCAL_POLLING: bool = False
     FORCE_SUPABASE_IPV6: bool = False
     ALLOWED_CORS_ORIGINS: List[str] = []
+
+    # ── Web Ordering & Auth (Stage 1) ──────────────────────────
+    WEB_JWT_SECRET: str = ""
+    WEB_JWT_TTL_SECONDS: int = 604800        # 7 days
+    WEB_NONCE_TTL_SECONDS: int = 300         # 5 minutes
+    WEB_AUTH_PHONE_LIMIT_WINDOW_SEC: int = 600
+    WEB_AUTH_PHONE_LIMIT_MAX: int = 3
+    WEB_AUTH_PHONE_DAILY_MAX: int = 10
+    WEB_AUTH_IP_DAILY_MAX: int = 40
+
+    # ── Cloudflare Turnstile CAPTCHA hook ──────────────────────
+    TURNSTILE_SITE_KEY: str = ""
+    TURNSTILE_SECRET_KEY: str = ""
+    TURNSTILE_REQUIRED: bool = False
+
+    # ── Single Public Site Config Source (Project Facts) ───────
+    PUBLIC_SITE_NAME: str = "FOOOD CITY"
+    PUBLIC_DELIVERY_MODE: str = "fixed"
+    PUBLIC_OPENING_HOURS: str = "09:00-01:00"
+    PUBLIC_PHONES: List[str] = ["+998 94 671-90-09", "+998 95 672-90-09"]
+    PUBLIC_INSTAGRAM_HANDLE: str = "@fooodcity_official"
+    PUBLIC_INSTAGRAM_URL: str = "https://www.instagram.com/fooodcity_official/"
+    PUBLIC_TELEGRAM_BOT_HANDLE: str = "@foood_city_official_bot"
+    PUBLIC_BRANCHES_JSON: str = ""
 
     # ── Admin ──────────────────────────────────────────────────
     ADMIN_CHAT_ID: int = 0
@@ -74,6 +101,70 @@ class Settings(BaseSettings):
 
 
 config = Settings()
+
+
+DEFAULT_PUBLIC_BRANCHES: List[Dict[str, Any]] = [
+    {
+        "id": "flagship",
+        "name_uz": "Food City (Asosiy filial)",
+        "name_ru": "Food City (Основной филиал)",
+        "name_en": "Food City (Flagship Branch)",
+        "address_uz": "Toshkent shahri (manzilni aniqlashtiring)",
+        "address_ru": "г. Ташкент (уточните адрес)",
+        "address_en": "Tashkent (update exact branch address)",
+        "hours": "09:00-01:00",
+        "pickup_available": True,
+        "delivery_available": True,
+    }
+]
+
+
+def get_public_branches(cfg: "Settings" = config) -> List[Dict[str, Any]]:
+    raw = (cfg.PUBLIC_BRANCHES_JSON or "").strip()
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list) and parsed:
+                return parsed
+        except Exception:
+            pass
+    branches = []
+    for branch in DEFAULT_PUBLIC_BRANCHES:
+        item = dict(branch)
+        item["hours"] = cfg.PUBLIC_OPENING_HOURS or item.get("hours", "09:00-01:00")
+        branches.append(item)
+    return branches
+
+
+def get_public_site_facts(cfg: "Settings" = config) -> Dict[str, Any]:
+    """Single source of truth for public storefront metadata & delivery/contact config."""
+    bot_handle = (cfg.PUBLIC_TELEGRAM_BOT_HANDLE or "").strip()
+    if not bot_handle and cfg.BOT_USERNAME:
+        bot_handle = f"@{cfg.BOT_USERNAME.lstrip('@')}"
+    bot_username = bot_handle.lstrip("@")
+    return {
+        "site_name": cfg.PUBLIC_SITE_NAME,
+        "delivery": {
+            "mode": cfg.PUBLIC_DELIVERY_MODE,
+            "fee": int(cfg.DELIVERY_FEE),
+            "currency": "UZS",
+        },
+        "loyalty": {
+            # Live create_order_atomic + database.py awards 1 pt per 1,000 UZS, 1 pt = 10 UZS, max 30%
+            "earn_per_uzs": 1000,
+            "point_value_uzs": max(1, int(cfg.LOYALTY_POINTS_VALUE or 10)),
+            "max_discount_percent": 30,
+        },
+        "contacts": {
+            "phones": list(cfg.PUBLIC_PHONES),
+            "instagram_handle": cfg.PUBLIC_INSTAGRAM_HANDLE,
+            "instagram_url": cfg.PUBLIC_INSTAGRAM_URL,
+            "telegram_bot_handle": bot_handle,
+            "telegram_bot_url": f"https://t.me/{bot_username}" if bot_username else "",
+            "opening_hours": cfg.PUBLIC_OPENING_HOURS,
+        },
+        "branches": get_public_branches(cfg),
+    }
 
 
 def validate_startup_config(cfg: "Settings") -> None:

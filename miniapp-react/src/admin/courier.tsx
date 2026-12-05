@@ -27,8 +27,8 @@ function OrderCard({ order, onStatusChange, busy }: {
   onStatusChange: (id: string, status: 'delivering' | 'delivered') => void;
   busy: boolean;
 }) {
-  const customerName = order.users?.full_name || order.users?.username || "Mijoz";
-  const phone = order.users?.phone;
+  const customerName = order.customer_name || order.users?.full_name || order.users?.username || "Mijoz";
+  const phone = order.customer_phone || order.users?.phone;
 
   return (
     <div style={{

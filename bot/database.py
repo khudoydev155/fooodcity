@@ -417,6 +417,9 @@ class DatabaseManager:
         payload: dict,
         prevalidated_items: list[dict] | None = None,
         prevalidated_subtotal: int | None = None,
+        order_source: str = "telegram",
+        customer_name: str | None = None,
+        customer_phone: str | None = None,
     ) -> dict | None:
         """
         Creates an order using the Atomic RPC Transaction 'create_order_atomic'.
@@ -516,6 +519,10 @@ class DatabaseManager:
                     "p_language": str(payload.get("language", "uz") or "uz")[:5],
                     "p_payment_method": payment_method,
                 }
+                if order_source != "telegram" or customer_name is not None or customer_phone is not None:
+                    rpc_params["p_order_source"] = "web" if order_source == "web" else "telegram"
+                    rpc_params["p_customer_name"] = str(customer_name or "").strip()[:120] or None
+                    rpc_params["p_customer_phone"] = str(customer_phone or "").strip()[:32] or None
 
                 try:
                     res = await self._run_sync(self.client.rpc("create_order_atomic", rpc_params).execute)
@@ -1357,7 +1364,7 @@ class DatabaseManager:
                 self.client.table("orders")
                 .select(
                     "id,user_id,status,courier_id,total,subtotal,delivery_fee,discount,items,delivery_address,location,note,"
-                    "payment_method,payment_status,"
+                    "payment_method,payment_status,customer_name,customer_phone,order_source,"
                     "users!orders_user_id_fkey(full_name,username,phone)"
                 )
                 .eq("id", order_id)
@@ -1467,15 +1474,128 @@ class DatabaseManager:
             return []
 
     async def get_all_active_user_ids(self) -> list[int]:
-        """Fetches ALL unblocked user IDs across all pages for full broadcast delivery."""
+        """Fetches ALL unblocked Telegram user IDs (> 0) across all pages for full broadcast delivery."""
         try:
             rows = await self._fetch_all(
-                lambda: self.client.table("users").select("id").eq("is_blocked", False).order("id")
+                lambda: self.client.table("users")
+                .select("id")
+                .gt("id", 0)
+                .eq("is_blocked", False)
+                .order("id")
             )
-            return [int(r["id"]) for r in rows if r.get("id") is not None]
+            return [int(r["id"]) for r in rows if r.get("id") is not None and int(r["id"]) > 0]
         except Exception as e:
             logger.error(f"get_all_active_user_ids failed: {e}")
             return []
+
+    # WEB AUTH NONCES (Stage 1 Telegram deep-link phone verification)
+    async def create_web_auth_nonce(self, row: dict) -> dict | None:
+        try:
+            res = await self._run_sync(self.client.table("web_auth_nonces").insert(row).execute)
+            return res.data[0] if res.data else row
+        except Exception as e:
+            logger.error(f"create_web_auth_nonce failed: {e}")
+            return None
+
+    async def get_web_auth_nonce(self, nonce: str) -> dict | None:
+        try:
+            res = await self._run_sync(
+                self.client.table("web_auth_nonces").select("*").eq("nonce", nonce).limit(1).execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"get_web_auth_nonce failed: {e}")
+            return None
+
+    async def mark_web_nonce_bot_started(self, nonce: str, telegram_user_id: int) -> dict | None:
+        try:
+            now_iso = _utc_now_iso()
+            res = await self._run_sync(
+                self.client.table("web_auth_nonces")
+                .update({"telegram_user_id": int(telegram_user_id), "status": "bot_started"})
+                .eq("nonce", nonce)
+                .in_("status", ["pending", "bot_started"])
+                .gt("expires_at", now_iso)
+                .execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"mark_web_nonce_bot_started failed: {e}")
+            return None
+
+    async def get_latest_started_web_nonce_for_user(self, telegram_user_id: int) -> dict | None:
+        try:
+            now_iso = _utc_now_iso()
+            res = await self._run_sync(
+                self.client.table("web_auth_nonces")
+                .select("*")
+                .eq("telegram_user_id", int(telegram_user_id))
+                .eq("status", "bot_started")
+                .gt("expires_at", now_iso)
+                .order("created_at", desc=True)
+                .limit(1)
+                .execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"get_latest_started_web_nonce_for_user failed: {e}")
+            return None
+
+    async def verify_web_auth_nonce(self, nonce: str, telegram_user_id: int, verified_phone: str) -> dict | None:
+        try:
+            now_iso = _utc_now_iso()
+            res = await self._run_sync(
+                self.client.table("web_auth_nonces")
+                .update({
+                    "status": "verified",
+                    "verified_phone": verified_phone,
+                    "verified_at": now_iso,
+                })
+                .eq("nonce", nonce)
+                .eq("telegram_user_id", int(telegram_user_id))
+                .eq("status", "bot_started")
+                .gt("expires_at", now_iso)
+                .execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"verify_web_auth_nonce failed: {e}")
+            return None
+
+    async def claim_web_auth_nonce(self, nonce: str) -> dict | None:
+        try:
+            now_iso = _utc_now_iso()
+            res = await self._run_sync(
+                self.client.table("web_auth_nonces")
+                .update({"status": "claimed", "claimed_at": now_iso})
+                .eq("nonce", nonce)
+                .eq("status", "verified")
+                .gt("expires_at", now_iso)
+                .execute
+            )
+            return res.data[0] if res.data else None
+        except Exception as e:
+            logger.error(f"claim_web_auth_nonce failed: {e}")
+            return None
+
+    async def count_web_nonces_since(
+        self,
+        *,
+        since_iso: str,
+        phone: str | None = None,
+        client_ip: str | None = None,
+    ) -> int:
+        try:
+            query = self.client.table("web_auth_nonces").select("nonce", count="exact").gte("created_at", since_iso)
+            if phone:
+                query = query.eq("expected_phone", phone)
+            if client_ip:
+                query = query.eq("client_ip", client_ip)
+            res = await self._run_sync(query.limit(1).execute)
+            return int(res.count or 0)
+        except Exception as e:
+            logger.warning(f"count_web_nonces_since failed: {e}")
+            return 0
 
     async def update_user_block(self, user_id: int, is_blocked: bool):
         try:

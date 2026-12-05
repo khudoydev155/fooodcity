@@ -48,6 +48,9 @@ export interface AdminOrder {
   payment_status?: PaymentStatus;
   payment_receipt_url?: string | null;
   payment_receipt_uploaded_at?: string | null;
+  customer_phone?: string | null;
+  customer_name?: string | null;
+  order_source?: 'telegram' | 'web';
 }
 
 export interface AdminMenuItem {

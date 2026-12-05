@@ -50,7 +50,14 @@ class PaymentService:
 
     # ── 1. To'lov havolalarini generatsiya qilish ───────────────────────────
     @staticmethod
-    async def generate_payment_url(order_id: str, provider: str, total_sum: int, return_url: str = "") -> str:
+    async def generate_payment_url(
+        order_id: str,
+        provider: str,
+        total_sum: int,
+        return_url: str = "",
+        include_payme_callback: bool = False,
+        lang: str = "uz",
+    ) -> str:
         settings = await db.get_click_and_payme_settings()
         provider = provider.lower().strip()
 
@@ -81,6 +88,9 @@ class PaymentService:
 
             amount_tiyin = int(total_sum) * 100
             raw_param = f"m={merchant_id};ac.order_id={order_id};a={amount_tiyin}"
+            if include_payme_callback and return_url:
+                clean_lang = lang if lang in ("uz", "ru", "en") else "uz"
+                raw_param += f";l={clean_lang};c={return_url}"
             encoded_param = base64.b64encode(raw_param.encode("utf-8")).decode("utf-8")
 
             base_domain = "https://test.paycom.uz" if test_mode else "https://checkout.paycom.uz"

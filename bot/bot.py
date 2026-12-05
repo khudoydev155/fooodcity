@@ -13,6 +13,7 @@ import sentry_sdk
 from bot.api import admin_api  # noqa: F401
 from bot.api import payments_api  # noqa: F401
 from bot.api import promo_api  # noqa: F401
+from bot.api import web_api  # noqa: F401
 from bot.api.router import MAX_RECEIPT_UPLOAD_BYTES, routes, setup_cors
 from bot.config import config, validate_startup_config
 from bot.database import db

@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from urllib.parse import parse_qsl
+import jwt
 from aiohttp import web
 from bot.config import config
 
@@ -12,6 +13,15 @@ logger = logging.getLogger(__name__)
 
 TOKEN_LIFETIME = 86400  # 24 soat
 INIT_DATA_MAX_AGE = 86400  # 24 soat
+WEB_CUSTOMER_TOKEN_TYP = "web_customer"
+MIN_WEB_JWT_SECRET_LENGTH = 32
+
+
+def is_web_jwt_secret_valid(secret: str | None = None) -> bool:
+    """Fail-closed check: WEB_JWT_SECRET must be set and >= 32 bytes."""
+    raw = config.WEB_JWT_SECRET if secret is None else secret
+    clean = (raw or "").strip()
+    return len(clean.encode("utf-8")) >= MIN_WEB_JWT_SECRET_LENGTH
 
 
 def generate_admin_token(user_id: int, role: str) -> str:
@@ -56,11 +66,61 @@ def verify_admin_token_logic(token: str) -> dict | None:
         padding = "=" * ((4 - len(payload_b64) % 4) % 4)
         payload_bytes = base64.urlsafe_b64decode(payload_b64 + padding)
         payload = json.loads(payload_bytes)
+        if payload.get("typ") == WEB_CUSTOMER_TOKEN_TYP:
+            return None
         if payload.get("exp", 0) < time.time():
             return None
         return payload
     except Exception as e:
         logger.error(f"Token decode xatoligi: {e}")
+        return None
+
+
+def generate_web_customer_token(user_id: int, phone: str) -> str:
+    """Issues an HS256 JWT scoped exclusively to web customer routes."""
+    secret = (config.WEB_JWT_SECRET or "").strip()
+    if not is_web_jwt_secret_valid(secret):
+        raise RuntimeError(
+            f"WEB_JWT_SECRET must be configured with at least {MIN_WEB_JWT_SECRET_LENGTH} bytes"
+        )
+    if int(user_id) <= 0:
+        raise ValueError("Stage 1 web customer token requires positive telegram user_id")
+    now = int(time.time())
+    ttl = max(300, int(config.WEB_JWT_TTL_SECONDS or 604800))
+    payload = {
+        "sub": str(int(user_id)),
+        "uid": int(user_id),
+        "phone": str(phone),
+        "typ": WEB_CUSTOMER_TOKEN_TYP,
+        "iat": now,
+        "exp": now + ttl,
+    }
+    return jwt.encode(payload, secret, algorithm="HS256")
+
+
+def verify_web_customer_token(token: str) -> dict | None:
+    """Validates a web customer JWT signed with WEB_JWT_SECRET. Rejects admin/other tokens."""
+    secret = (config.WEB_JWT_SECRET or "").strip()
+    if not token or not is_web_jwt_secret_valid(secret):
+        return None
+    try:
+        payload = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "typ"]},
+        )
+        if payload.get("typ") != WEB_CUSTOMER_TOKEN_TYP:
+            return None
+        uid = payload.get("uid") or payload.get("sub")
+        uid_int = int(uid)
+        if uid_int <= 0:
+            return None
+        phone = str(payload.get("phone") or "").strip()
+        if not phone:
+            return None
+        return {"id": uid_int, "phone": phone, "typ": WEB_CUSTOMER_TOKEN_TYP}
+    except Exception:
         return None
 
 
@@ -101,11 +161,19 @@ def extract_token(request: web.Request) -> str | None:
     return None
 
 
+def extract_web_token(request: web.Request) -> str | None:
+    explicit = request.headers.get("X-Web-Token", "").strip()
+    if explicit:
+        return explicit
+    return extract_token(request)
+
+
 @web.middleware
 async def security_middleware(request: web.Request, handler):
     """
-    Validates Bearer admin/courier tokens and Telegram initData once per request,
-    revokes demoted roles via cached DB lookup, and applies defensive HTTP headers.
+    Validates Bearer admin/courier tokens, web customer JWTs (with separate secret),
+    and Telegram initData once per request, revokes demoted admin roles via cached DB
+    lookup, and applies defensive HTTP headers.
     """
     token = extract_token(request)
     if token:
@@ -121,6 +189,13 @@ async def security_middleware(request: web.Request, handler):
                         payload = None
             if payload:
                 request["admin_payload"] = payload
+
+    web_token = extract_web_token(request)
+    if web_token:
+        web_payload = verify_web_customer_token(web_token)
+        if web_payload:
+            request["web_user_id"] = web_payload["id"]
+            request["web_user_phone"] = web_payload["phone"]
 
     init_data = request.headers.get("X-TG-Init-Data")
     if init_data:

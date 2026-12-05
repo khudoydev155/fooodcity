@@ -998,9 +998,9 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 </div>
 
                 <div className="admin-order-contact-row">
-                  {order.users?.phone ? (
-                    <a href={`tel:${order.users.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish">
-                      📞 {order.users.phone}
+                  {(order.customer_phone || order.users?.phone) ? (
+                    <a href={`tel:${order.customer_phone || order.users?.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish">
+                      📞 {order.customer_phone || order.users?.phone}
                     </a>
                   ) : (
                     <span className="admin-order-muted">📞 Telefon yo'q</span>

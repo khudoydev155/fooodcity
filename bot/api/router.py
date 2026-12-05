@@ -49,9 +49,10 @@ def _clean_order_id(raw_id: str) -> str:
 
 def format_admin_order_notification(order: dict, title: str) -> str:
     customer = order.get("users") or {}
-    customer_name = escape(str(customer.get("full_name") or "Mijoz"))
+    raw_name = order.get("customer_name") or customer.get("full_name") or "Mijoz"
+    customer_name = escape(str(raw_name))
     username = str(customer.get("username") or "").strip()
-    phone = str(order.get("phone") or customer.get("phone") or "").strip()
+    phone = str(order.get("customer_phone") or order.get("phone") or customer.get("phone") or "").strip()
     phone_text = (
         f'<a href="tel:{quote(phone, safe="+")}">{escape(phone)}</a>'
         if phone
@@ -59,6 +60,7 @@ def format_admin_order_notification(order: dict, title: str) -> str:
     )
     if username:
         customer_name += f" (@{escape(username.lstrip('@'))})"
+    source_tag = " 🌐 [WEB]" if order.get("order_source") == "web" else ""
 
     address = str(order.get("delivery_address") or "").strip()
     location = order.get("location")
@@ -111,7 +113,7 @@ def format_admin_order_notification(order: dict, title: str) -> str:
     note = str(order.get("note") or "").strip()
 
     return (
-        f"{title}\n\n"
+        f"{title}{source_tag}\n\n"
         f"🔖 Buyurtma: <b>#{escape(str(order.get('id') or ''))}</b>\n"
         f"👤 Mijoz: {customer_name}\n"
         f"☎️ Aloqa: {phone_text}\n"
@@ -160,6 +162,8 @@ async def _notify_customer_order_status(bot, order_id: str, new_status: str) -> 
         if not order or not order.get("user_id"):
             return
         u_id = int(order["user_id"])
+        if u_id <= 0:
+            return
         clean_id = _clean_order_id(order_id)
         msgs = {
             "confirmed": f"✅ <b>Buyurtmangiz tasdiqlandi!</b>\n\n🔖 <code>#{escape(clean_id)}</code>\n⏱ Taxminan 30-45 daqiqada yetkazamiz",
@@ -426,18 +430,19 @@ async def validate_coupon_for_order(coupon_code, user_id, subtotal):
         if subtotal < (c.get("min_order_amount") or 0):
             return 0, f"Minimum buyurtma: {c['min_order_amount']:,} so'm"
 
-        try:
-            used = await db._run_sync(
-                db.client.table("coupon_usage")
-                .select("id")
-                .eq("coupon_id", c["id"])
-                .eq("user_id", user_id)
-                .execute
-            )
-            if used.data:
-                return 0, "Siz bu kuponni allaqachon ishlatgansiz"
-        except Exception as e:
-            logger.warning(f"coupon_usage check failed for coupon={coupon_code!r}: {e}")
+        if user_id is not None:
+            try:
+                used = await db._run_sync(
+                    db.client.table("coupon_usage")
+                    .select("id")
+                    .eq("coupon_id", c["id"])
+                    .eq("user_id", user_id)
+                    .execute
+                )
+                if used.data:
+                    return 0, "Siz bu kuponni allaqachon ishlatgansiz"
+            except Exception as e:
+                logger.warning(f"coupon_usage check failed for coupon={coupon_code!r}: {e}")
 
         if c["discount_type"] == "percent":
             pct = max(0, min(100, int(c["discount_value"])))
@@ -1332,13 +1337,19 @@ async def update_admin_payment_settings_api(request: web.Request):
 
 def _allowed_cors_origins() -> set[str]:
     origins: set[str] = set()
-    for url in [config.MINI_APP_URL, config.ADMIN_PANEL_URL, *config.ALLOWED_CORS_ORIGINS]:
+    for url in [config.MINI_APP_URL, config.ADMIN_PANEL_URL, config.WEB_APP_URL, *config.ALLOWED_CORS_ORIGINS]:
         if url:
             parsed = urlparse(url.strip())
             if parsed.scheme and parsed.netloc:
                 origins.add(f"{parsed.scheme}://{parsed.netloc}")
     if config.LOCAL_POLLING or config.LOCAL_API_ONLY:
-        origins.update({"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:4173"})
+        origins.update({
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:4173",
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        })
     return origins
 
 
@@ -1347,7 +1358,14 @@ def setup_cors(app: web.Application) -> None:
     opts = aiohttp_cors.ResourceOptions(
         allow_credentials=False,
         expose_headers="*",
-        allow_headers=["Content-Type", "Authorization", "X-TG-Init-Data", "Idempotency-Key"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-TG-Init-Data",
+            "X-Web-Token",
+            "X-Tracking-Token",
+            "Idempotency-Key",
+        ],
         allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     )
     origins = _allowed_cors_origins()

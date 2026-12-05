@@ -1,0 +1,12 @@
+<svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="fcIconGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E8001C" />
+      <stop offset="100%" stop-color="#FF6B00" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="18" fill="url(#fcIconGrad)" />
+  <path d="M13 30C13 19.5066 21.5066 11 32 11C42.4934 11 51 19.5066 51 30H13Z" fill="#FFFFFF" />
+  <rect x="9" y="34" width="46" height="7" rx="3.5" fill="#FFB800" />
+  <path d="M14 45C14 49.4183 17.5817 53 22 53H42C46.4183 53 50 49.4183 50 45V44.5H14V45Z" fill="#FFFFFF" />
+</svg>

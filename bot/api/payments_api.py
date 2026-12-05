@@ -58,7 +58,7 @@ async def _notify_payment_success(app: web.Application, order: dict, provider: s
         except Exception as e:
             logger.error(f"Adminga to'lov xabarini yuborishda xato: {e}")
 
-    if user_id:
+    if user_id and int(user_id) > 0:
         customer_text = (
             f"🎉 <b>To'lovingiz muvaffaqiyatli qabul qilindi!</b>\n\n"
             f"🔖 Buyurtma: <b>#{html.escape(str(order_id))}</b>\n"

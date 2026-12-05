@@ -18,6 +18,7 @@ from aiogram.types import (
 from bot.config import config
 from bot.database import db
 from bot.middlewares.i18n import set_cached_lang
+from bot.services.otp_service import normalize_uz_phone
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -72,7 +73,42 @@ async def cmd_start(message: Message):
         except Exception:
             pass
 
-    if "share_phone" in (message.text or ""):
+    raw_text = (message.text or "").strip()
+    start_parts = raw_text.split(maxsplit=1)
+    start_payload = start_parts[1].strip() if len(start_parts) > 1 else ""
+
+    if start_payload.startswith("web_") and message.chat.type == "private":
+        nonce = start_payload[4:].strip()
+        started = await db.mark_web_nonce_bot_started(nonce, message.from_user.id) if nonce else None
+        if not started:
+            await message.answer(
+                "⏳ Tasdiqlash havolasi eskirgan yoki allaqachon ishlatilgan.\n"
+                "Iltimos, saytga qaytib yangi tasdiqlash havolasini oching."
+            )
+            return
+        nonce_lang = started.get("lang") or "uz"
+        prompt_map = {
+            "uz": (
+                "🔐 <b>Food City veb-saytiga kirishni tasdiqlash</b>\n\n"
+                "Buyurtmani davom ettirish uchun pastdagi tugma orqali o'z telefon raqamingizni ulashing."
+            ),
+            "ru": (
+                "🔐 <b>Подтверждение входа на сайт Food City</b>\n\n"
+                "Нажмите кнопку ниже, чтобы подтвердить ваш номер телефона и продолжить заказ."
+            ),
+            "en": (
+                "🔐 <b>Confirm your Food City web sign-in</b>\n\n"
+                "Tap the button below to share your own Telegram phone number and continue your order."
+            ),
+        }
+        await message.answer(
+            prompt_map.get(nonce_lang, prompt_map["uz"]),
+            reply_markup=phone_request_keyboard(),
+            parse_mode="HTML",
+        )
+        return
+
+    if "share_phone" in raw_text:
         await message.answer(
             "Telefon raqamingizni tasdiqlash uchun quyidagi tugmani bosing:",
             reply_markup=phone_request_keyboard(),
@@ -128,13 +164,65 @@ async def handle_contact(message: Message):
         await message.answer(error_message, reply_markup=phone_request_keyboard())
         return
 
+    raw_phone = str(contact.phone_number or "").strip()
+    digits = "".join(ch for ch in raw_phone if ch.isdigit())
+    clean_phone = normalize_uz_phone(raw_phone) or (f"+{digits}" if digits else raw_phone)
+
     user = await db.get_or_create_user(sender)
-    if not user or not await db.verify_user_phone(sender.id, contact.phone_number):
+    if not user or not await db.verify_user_phone(sender.id, clean_phone):
         await message.answer(
             "Telefon raqamingizni saqlashda xatolik yuz berdi. Iltimos, qayta urinib ko'ring.",
             reply_markup=phone_request_keyboard(),
         )
         return
+
+    pending_nonce = await db.get_latest_started_web_nonce_for_user(sender.id)
+    if pending_nonce:
+        expected_phone = str(pending_nonce.get("expected_phone") or "").strip()
+        nonce_lang = pending_nonce.get("lang") or "uz"
+        if expected_phone and clean_phone != expected_phone:
+            mismatch_msgs = {
+                "uz": (
+                    "⚠️ Saytda kiritilgan telefon raqami Telegram raqamingizga mos kelmadi.\n"
+                    "Saytga qaytib, aynan shu Telegram raqamingizni kiriting."
+                ),
+                "ru": (
+                    "⚠️ Номер телефона, указанный на сайте, не совпадает с вашим номером в Telegram.\n"
+                    "Вернитесь на сайт и введите номер этого Telegram-аккаунта."
+                ),
+                "en": (
+                    "⚠️ The phone number entered on the website does not match your Telegram phone number.\n"
+                    "Please return to the website and enter your Telegram phone number."
+                ),
+            }
+            await message.answer(
+                mismatch_msgs.get(nonce_lang, mismatch_msgs["uz"]),
+                reply_markup=ReplyKeyboardRemove(),
+            )
+            return
+
+        verified_row = await db.verify_web_auth_nonce(pending_nonce["nonce"], sender.id, clean_phone)
+        if verified_row:
+            ok_msgs = {
+                "uz": "✅ Telefon raqamingiz tasdiqlandi! Endi saytga qaytib buyurtmani yakunlashingiz mumkin.",
+                "ru": "✅ Номер телефона подтверждён! Теперь вы можете вернуться на сайт и оформить заказ.",
+                "en": "✅ Phone number verified! You can now return to the website and complete your order.",
+            }
+            kb = None
+            if config.WEB_APP_URL and config.WEB_APP_URL.startswith(("https://", "http://")):
+                kb = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(
+                        text="🌐 Saytga qaytish" if nonce_lang == "uz" else ("🌐 Вернуться на сайт" if nonce_lang == "ru" else "🌐 Return to website"),
+                        url=config.WEB_APP_URL,
+                    )
+                ]])
+            await message.answer(
+                ok_msgs.get(nonce_lang, ok_msgs["uz"]),
+                reply_markup=ReplyKeyboardRemove(),
+            )
+            if kb:
+                await message.answer("👇", reply_markup=kb)
+            return
 
     await message.answer(
         "✅ Telefon raqamingiz Telegram orqali tasdiqlandi.",

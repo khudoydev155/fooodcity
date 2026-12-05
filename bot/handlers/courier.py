@@ -49,9 +49,9 @@ def build_nav_urls(location: dict | None) -> tuple[str, str]:
 def build_courier_message_text(order: dict, stage: str = "assigned") -> str:
     """Kuryer uchun bosqichga mos boy HTML matn shakllantiradi."""
     customer = order.get("users") or {}
-    customer_name = escape(str(customer.get("full_name") or "Mijoz"))
+    customer_name = escape(str(order.get("customer_name") or customer.get("full_name") or "Mijoz"))
     username = str(customer.get("username") or "").strip()
-    phone = str(order.get("phone") or customer.get("phone") or "").strip()
+    phone = str(order.get("customer_phone") or order.get("phone") or customer.get("phone") or "").strip()
 
     phone_html = (
         f'<a href="tel:{quote(phone, safe="+")}">{escape(phone)}</a>'
@@ -200,7 +200,7 @@ async def handle_courier_accept(call: CallbackQuery, bot: Bot):
     order["status"] = "delivering"
 
     customer_id = order.get("user_id")
-    if customer_id:
+    if customer_id and int(customer_id) > 0:
         try:
             await bot.send_message(
                 customer_id,
@@ -281,7 +281,7 @@ async def handle_courier_arrived(call: CallbackQuery, bot: Bot):
         return
 
     customer_id = order.get("user_id")
-    if customer_id:
+    if customer_id and int(customer_id) > 0:
         try:
             await bot.send_message(
                 customer_id,
@@ -336,7 +336,7 @@ async def handle_courier_delivered(call: CallbackQuery, bot: Bot):
         order["payment_status"] = "paid"
 
     customer_id = order.get("user_id")
-    if customer_id:
+    if customer_id and int(customer_id) > 0:
         rating_kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="⭐⭐⭐⭐⭐ Ajoyib!", callback_data=f"rate_{order_id}_5")],
             [InlineKeyboardButton(text="👍 Yaxshi", callback_data=f"rate_{order_id}_4")],
