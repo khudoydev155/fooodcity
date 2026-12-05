@@ -33,6 +33,16 @@ a {
   text-decoration: none;
 }
 
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: transparent;
+  border: 0;
+}
+
 body {
   background:
     radial-gradient(ellipse at 12% 5%, rgba(255, 107, 0, 0.16), transparent 34rem),

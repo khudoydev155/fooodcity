@@ -1,0 +1,20 @@
+[Unit]
+Description=Food City Telegram Bot & aiohttp Backend API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/fooodcity
+EnvironmentFile=/opt/fooodcity/.env
+# Single worker process required for in-memory FSM storage & TTLCache state
+ExecStart=/opt/fooodcity/.venv/bin/python -m bot.bot
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

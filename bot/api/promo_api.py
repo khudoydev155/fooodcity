@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import uuid
@@ -5,30 +6,37 @@ import uuid
 from aiohttp import web
 from PIL import Image, ImageOps, UnidentifiedImageError
 
+from bot.api.router import routes, verify_admin_token
 from bot.config import config
 from bot.database import db
-from bot.api.router import routes, verify_admin_token
 
 logger = logging.getLogger(__name__)
 MAX_PROMO_IMAGE_BYTES = 12 * 1024 * 1024
-PROMO_IMAGE_BUCKET = "menu-images"
+PROMO_IMAGE_BUCKET = config.STORAGE_BUCKET
 PROMO_FIELDS = (
     "id,kind,title_uz,title_ru,title_en,subtitle_uz,subtitle_ru,subtitle_en,"
     "image_url,link_url,sort_order,is_active,created_at,updated_at"
 )
 
 
+def _convert_promo_webp_sync(raw_bytes: bytes) -> bytes:
+    with Image.open(io.BytesIO(raw_bytes)) as source:
+        if source.format not in {"JPEG", "PNG", "WEBP"}:
+            raise ValueError("Unsupported format")
+        if source.width * source.height > 40_000_000:
+            raise ValueError("Image too large")
+        image = ImageOps.exif_transpose(source).convert("RGB")
+        image.thumbnail((1920, 1920), getattr(Image, "Resampling", Image).LANCZOS)
+        output = io.BytesIO()
+        image.save(output, format="WEBP", quality=82, method=6)
+        return output.getvalue()
+
+
 @routes.get("/api/promotions")
 async def get_public_promotions(request: web.Request):
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("promotional_content")
-            .select(PROMO_FIELDS)
-            .eq("is_active", True)
-            .order("sort_order")
-            .execute()
-        )
-        return web.json_response(result.data or [])
+        promos = await db.get_public_promotions()
+        return web.json_response(promos, headers={"Cache-Control": "public, max-age=30"})
     except Exception:
         logger.exception("Public promotions query failed")
         return web.json_response({"error": "Promolarni yuklab bo'lmadi"}, status=503)
@@ -72,28 +80,31 @@ async def upload_promotion_image(request: web.Request):
             await part.read()
         if image_field is None:
             return web.json_response({"error": "Rasm fayli topilmadi"}, status=400)
-        raw_bytes = await image_field.read(decode=False)
+        buf = bytearray()
+        while True:
+            chunk = await image_field.read_chunk(size=64 * 1024)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > MAX_PROMO_IMAGE_BYTES:
+                return web.json_response({"error": "Rasm hajmi 12 MB dan oshmasligi kerak"}, status=413)
+            buf.extend(chunk)
+        raw_bytes = bytes(buf)
     except Exception:
         logger.exception("Promotion image multipart read failed")
         return web.json_response({"error": "Rasmni o'qib bo'lmadi"}, status=400)
 
     if not raw_bytes:
         return web.json_response({"error": "Bo'sh rasm fayli"}, status=400)
-    if len(raw_bytes) > MAX_PROMO_IMAGE_BYTES:
-        return web.json_response({"error": "Rasm hajmi 12 MB dan oshmasligi kerak"}, status=413)
 
     try:
-        with Image.open(io.BytesIO(raw_bytes)) as source:
-            if source.format not in {"JPEG", "PNG", "WEBP"}:
-                return web.json_response({"error": "JPG, PNG yoki WEBP rasm tanlang"}, status=415)
-            if source.width * source.height > 40_000_000:
-                return web.json_response({"error": "Rasm o‘lchami juda katta"}, status=413)
-            image = ImageOps.exif_transpose(source).convert("RGB")
-            image.thumbnail((1920, 1920), Image.Resampling.LANCZOS)
-            output = io.BytesIO()
-            image.save(output, format="WEBP", quality=82, method=6)
-            webp_bytes = output.getvalue()
-    except (UnidentifiedImageError, OSError, ValueError):
+        webp_bytes = await asyncio.to_thread(_convert_promo_webp_sync, raw_bytes)
+    except Image.DecompressionBombError:
+        return web.json_response({"error": "Rasm o'lchami juda katta"}, status=413)
+    except ValueError as ve:
+        if "too large" in str(ve):
+            return web.json_response({"error": "Rasm o'lchami juda katta"}, status=413)
+        return web.json_response({"error": "JPG, PNG yoki WEBP rasm tanlang"}, status=415)
+    except (UnidentifiedImageError, OSError):
         return web.json_response({"error": "Rasm fayli yaroqsiz"}, status=415)
 
     object_path = f"promotions/{uuid.uuid4().hex}.webp"
@@ -155,8 +166,9 @@ async def create_promotion(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        row = _validated_promotion(await request.json())
-    except (ValueError, TypeError):
+        payload = await request.json()
+        row = _validated_promotion(payload)
+    except Exception:
         return web.json_response({"error": "So'rov JSON formati noto'g'ri"}, status=400)
     if row is None:
         return web.json_response({"error": "Promo turi, rasm, tartib yoki havolani tekshiring"}, status=400)
@@ -164,6 +176,7 @@ async def create_promotion(request: web.Request):
         result = await db._run_sync(
             lambda: db.client.table("promotional_content").insert(row).execute()
         )
+        db.invalidate_promo_cache()
         return web.json_response(result.data[0] if result.data else row, status=201)
     except Exception:
         logger.exception("Promotion create failed")
@@ -175,8 +188,9 @@ async def update_promotion(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        row = _validated_promotion(await request.json())
-    except (ValueError, TypeError):
+        payload = await request.json()
+        row = _validated_promotion(payload)
+    except Exception:
         return web.json_response({"error": "So'rov JSON formati noto'g'ri"}, status=400)
     if row is None:
         return web.json_response({"error": "Promo turi, rasm, tartib yoki havolani tekshiring"}, status=400)
@@ -189,6 +203,7 @@ async def update_promotion(request: web.Request):
         )
         if not result.data:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
+        db.invalidate_promo_cache()
         return web.json_response(result.data[0])
     except Exception:
         logger.exception("Promotion update failed")
@@ -208,6 +223,7 @@ async def delete_promotion(request: web.Request):
         )
         if not result.data:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
+        db.invalidate_promo_cache()
         return web.json_response({"success": True})
     except Exception:
         logger.exception("Promotion delete failed")

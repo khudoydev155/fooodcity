@@ -21,3 +21,8 @@ venv/
 
 #node modules
 node_modules
+
+# Frontend build outputs & caches
+miniapp-react/dist/
+web/.next/
+*.tsbuildinfo

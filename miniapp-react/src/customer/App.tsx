@@ -18,6 +18,8 @@ type Page = 'menu' | 'cart' | 'orders' | 'wishlist' | 'profile' | 'contact' | 's
 type OrdersState = UserOrder[] | null | 'error' | 'no-auth';
 type FulfillmentMode = 'delivery' | 'pickup';
 
+const BOT_USERNAME = String(import.meta.env.VITE_BOT_USERNAME || 'foood_city_official_bot').replace(/^@/, '');
+
 const gradFor = (item: MenuItem): string =>
   categoryGradients[item.categories?.name_en || 'Other'] || DEFAULT_GRADIENT;
 const nameFor = (item: MenuItem): string =>
@@ -82,6 +84,15 @@ function formatUzPhone(value: string): string {
   return res;
 }
 
+function readStoredWishlist(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('wishlist') || '[]');
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
 export default function App() {
   const [splashVisible, setSplashVisible] = useState(true);
   const [splashFading, setSplashFading] = useState(false);
@@ -98,7 +109,7 @@ export default function App() {
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
   const [showMenuDrawer, setShowMenuDrawer] = useState(false);
   const [cart, setCart] = useState<Cart>({});
-  const [wishlist, setWishlist] = useState<string[]>(() => JSON.parse(localStorage.getItem('wishlist') || '[]'));
+  const [wishlist, setWishlist] = useState<string[]>(readStoredWishlist);
   const [currentCat, setCurrentCat] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
@@ -109,7 +120,12 @@ export default function App() {
   const [address, setAddress] = useState('');
   const [addressDisabled, setAddressDisabled] = useState(false);
   const [note, setNote] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState<'click' | 'payme' | 'cash'>('click');
+  const [availablePaymentMethods, setAvailablePaymentMethods] = useState<{ cash: boolean; click: boolean; payme: boolean }>({
+    cash: true,
+    click: false,
+    payme: false,
+  });
+  const [paymentMethod, setPaymentMethod] = useState<'click' | 'payme' | 'cash'>('cash');
   const [ordering, setOrdering] = useState(false);
   const [orders, setOrders] = useState<OrdersState>(null);
   const [profile, setProfile] = useState<Profile>({ points: 0, orders: 0, spent: 0 });
@@ -138,6 +154,8 @@ export default function App() {
 
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const trackingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const trackingPaymentUrlRef = useRef<string | null>(null);
+  const checkoutIdemKeyRef = useRef<string | null>(null);
   const geo = useRef<{ lat: number | null; lon: number | null }>({ lat: null, lon: null });
   const pageRef = useRef<Page>(page);
   const menuLoadController = useRef<AbortController | null>(null);
@@ -223,6 +241,24 @@ export default function App() {
   // INIT
   useEffect(() => {
     void loadMenu();
+    void fetch(`${API_BASE}/api/payments/methods`)
+      .then(async res => (res.ok ? res.json() : null))
+      .then((methods: { cash?: boolean; click?: boolean; payme?: boolean } | null) => {
+        if (!methods) return;
+        const next = {
+          cash: methods.cash !== false,
+          click: Boolean(methods.click),
+          payme: Boolean(methods.payme),
+        };
+        setAvailablePaymentMethods(next);
+        setPaymentMethod(curr => {
+          if (curr === 'click' && !next.click) return next.payme ? 'payme' : 'cash';
+          if (curr === 'payme' && !next.payme) return next.click ? 'click' : 'cash';
+          if (next.click && curr === 'cash') return 'click';
+          return curr;
+        });
+      })
+      .catch(() => {});
     void fetch(`${API_BASE}/api/promotions`)
       .then(async response => {
         if (!response.ok) throw new Error(`Promolar serverida xatolik (${response.status})`);
@@ -276,11 +312,15 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, (payload) => {
         setMenuItems(prev => {
           if (payload.eventType === 'INSERT') {
-            const inserted = payload.new as MenuItem;
+            const inserted = payload.new as MenuItem & { is_deleted?: boolean };
+            if (inserted.is_deleted) return prev;
             return [...prev, { ...inserted, image_url: menuItemImageUrl(inserted) }];
           }
           if (payload.eventType === 'UPDATE') {
-            const updated = payload.new as MenuItem;
+            const updated = payload.new as MenuItem & { is_deleted?: boolean };
+            if (updated.is_deleted) {
+              return prev.filter(i => i.id !== updated.id);
+            }
             return prev.map(i => i.id === updated.id
               ? { ...i, ...updated, image_url: menuItemImageUrl({ ...i, ...updated }) }
               : i);
@@ -324,8 +364,11 @@ export default function App() {
   const total = subtotal + deliveryFee - discount - pointsUsed;
   const orderDisabled = !((fulfillmentMode === 'pickup' || address.trim().length > 5) && Object.keys(cart).length > 0) || ordering;
 
-  // Savat bo'shaganda eski kupon va ball tanlovi tozalanadi
+  // Savat bo'shaganda eski kupon va ball tanlovi tozalanadi; savat o'zgarganda idempotency key yangilanadi
   const cartEmpty = cartValues.length === 0;
+  useEffect(() => {
+    checkoutIdemKeyRef.current = null;
+  }, [cart]);
   useEffect(() => {
     if (cartEmpty) {
       setAppliedCoupon(null);
@@ -505,6 +548,7 @@ export default function App() {
       if (res.ok) {
         const d = await res.json();
         if (d?.payment_url) {
+          trackingPaymentUrlRef.current = d.payment_url;
           setTrackingPayment(prev => prev ? { ...prev, paymentUrl: d.payment_url } : null);
         }
       }
@@ -515,6 +559,7 @@ export default function App() {
 
   // ORDER
   async function placeOrder(): Promise<void> {
+    if (ordering) return;
     const phoneDigits = customerPhone.replace(/\D/g, '');
     let cleanPhone = '';
     if (phoneDigits.startsWith('998') && phoneDigits.length === 12) {
@@ -563,6 +608,11 @@ export default function App() {
     }
     const delivery_fee = fulfillmentMode === 'delivery' ? DELIVERY_FEE : 0;
 
+    const locationPayload =
+      geo.current.lat !== null && geo.current.lon !== null
+        ? { lat: geo.current.lat, lon: geo.current.lon }
+        : {};
+
     const payload = {
       items,
       subtotal: sub,
@@ -572,6 +622,7 @@ export default function App() {
       total: Math.trunc(sub + delivery_fee - disc - ptsUsed),
       coupon_code: appliedCoupon ? appliedCoupon.code : null,
       delivery_address: fulfillmentMode === 'pickup' ? t('pickupDetails', lang) : address,
+      location: locationPayload,
       fulfillment_mode: fulfillmentMode,
       phone: cleanPhone,
       note,
@@ -579,10 +630,20 @@ export default function App() {
       payment_method: paymentMethod
     };
 
+    if (!checkoutIdemKeyRef.current) {
+      checkoutIdemKeyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    }
+
     try {
       const response = await fetch(`${API_BASE}/api/orders`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-TG-Init-Data': tg.initData },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TG-Init-Data': tg.initData,
+          'Idempotency-Key': checkoutIdemKeyRef.current,
+        },
         body: JSON.stringify(payload)
       });
 
@@ -600,6 +661,7 @@ export default function App() {
 
       const result: { success?: boolean; error?: string; order?: { id: string; points_earned?: number }; payment_url?: string } = await response.json();
       if (response.ok && result.success && result.order) {
+        checkoutIdemKeyRef.current = null;
         createConfetti();
         setCart({});
         setOrdering(false);
@@ -610,6 +672,7 @@ export default function App() {
           setTimeout(() => openPaymentUrl(pUrl), 500);
         }
       } else {
+        checkoutIdemKeyRef.current = null;
         throw new Error(result.error || "Buyurtma rad etildi");
       }
     } catch (e) {
@@ -650,7 +713,8 @@ export default function App() {
       const pStatus = data.payment_status || 'pending';
 
       setTrackingPayment(prev => {
-        const pUrl = preservedPaymentUrl || prev?.paymentUrl || null;
+        const pUrl = preservedPaymentUrl || trackingPaymentUrlRef.current || prev?.paymentUrl || null;
+        if (pUrl) trackingPaymentUrlRef.current = pUrl;
         return {
           method: pMethod,
           status: pStatus,
@@ -660,8 +724,8 @@ export default function App() {
         };
       });
 
-      // Agar Click yoki Payme bo'lsa va paymentUrl hali bo'lmasa, havola olamiz
-      if ((pMethod === 'click' || pMethod === 'payme') && pStatus === 'pending' && !preservedPaymentUrl) {
+      // Agar Click yoki Payme bo'lsa va paymentUrl hali olinmagan bo'lsa, faqat 1 marta olamiz
+      if ((pMethod === 'click' || pMethod === 'payme') && pStatus === 'pending' && !preservedPaymentUrl && !trackingPaymentUrlRef.current) {
         void fetchPaymentLink(cleanId, pMethod);
       }
 
@@ -679,6 +743,7 @@ export default function App() {
 
   function showOrderTracking(orderId: string, initialPaymentUrl: string | null = null): void {
     const cleanId = orderId.toString().replace('#', '');
+    trackingPaymentUrlRef.current = initialPaymentUrl;
     setTrackingId(cleanId);
     setTrackingStatus(null);
     setTrackingPayment(initialPaymentUrl ? {
@@ -1194,26 +1259,30 @@ export default function App() {
             <div className="payment-section">
               <div className="address-label">💳 {t('paymentMethod', lang)}</div>
               <div className="payment-options">
-                <button type="button"
-                  className={`payment-option click-opt${paymentMethod === 'click' ? ' active' : ''}`}
-                  onClick={() => setPaymentMethod('click')}>
-                  <span className="payment-option-check">✓</span>
-                  <span className="payment-option-icon">
-                    <ClickLogo size={36} />
-                  </span>
-                  <span className="payment-option-title">{t('clickPay', lang)}</span>
-                  <span className="payment-option-sub">{t('clickPaySub', lang)}</span>
-                </button>
-                <button type="button"
-                  className={`payment-option payme-opt${paymentMethod === 'payme' ? ' active' : ''}`}
-                  onClick={() => setPaymentMethod('payme')}>
-                  <span className="payment-option-check">✓</span>
-                  <span className="payment-option-icon">
-                    <PaymeLogo size={36} />
-                  </span>
-                  <span className="payment-option-title">{t('paymePay', lang)}</span>
-                  <span className="payment-option-sub">{t('paymePaySub', lang)}</span>
-                </button>
+                {availablePaymentMethods.click && (
+                  <button type="button"
+                    className={`payment-option click-opt${paymentMethod === 'click' ? ' active' : ''}`}
+                    onClick={() => setPaymentMethod('click')}>
+                    <span className="payment-option-check">✓</span>
+                    <span className="payment-option-icon">
+                      <ClickLogo size={36} />
+                    </span>
+                    <span className="payment-option-title">{t('clickPay', lang)}</span>
+                    <span className="payment-option-sub">{t('clickPaySub', lang)}</span>
+                  </button>
+                )}
+                {availablePaymentMethods.payme && (
+                  <button type="button"
+                    className={`payment-option payme-opt${paymentMethod === 'payme' ? ' active' : ''}`}
+                    onClick={() => setPaymentMethod('payme')}>
+                    <span className="payment-option-check">✓</span>
+                    <span className="payment-option-icon">
+                      <PaymeLogo size={36} />
+                    </span>
+                    <span className="payment-option-title">{t('paymePay', lang)}</span>
+                    <span className="payment-option-sub">{t('paymePaySub', lang)}</span>
+                  </button>
+                )}
                 <button type="button"
                   className={`payment-option cash-opt${paymentMethod === 'cash' ? ' active' : ''}`}
                   onClick={() => setPaymentMethod('cash')}>
@@ -1358,7 +1427,7 @@ export default function App() {
             ? <><span>{t('phoneShare', lang)}</span><strong>{phoneNumber}</strong><span className="phone-verified">{t('verifiedPhone', lang)}</span></>
               : phoneVerified
               ? <span className="phone-verified">{t('verifiedPhone', lang)}</span>
-              : <><span>{t('phoneShare', lang)}</span><button type="button" onClick={() => tg.openTelegramLink('https://t.me/foood_city_official_bot?start=share_phone')}>{t('share', lang)}</button></>}
+              : <><span>{t('phoneShare', lang)}</span><button type="button" onClick={() => tg.openTelegramLink(`https://t.me/${BOT_USERNAME}?start=share_phone`)}>{t('share', lang)}</button></>}
           </div>
         </div>
 
@@ -1550,8 +1619,8 @@ export default function App() {
           <a className="contact-link-card" href="https://www.instagram.com/fooodcity_official/" target="_blank" rel="noopener noreferrer">
             <span>📸</span><span><strong>{t('instagram', lang)}</strong><small>@fooodcity_official</small></span>
           </a>
-          <a className="contact-link-card" href="https://t.me/foood_city_official_bot" target="_blank" rel="noopener noreferrer">
-            <span>✈️</span><span><strong>{t('telegram', lang)}</strong><small>@foood_city_official_bot</small></span>
+          <a className="contact-link-card" href={`https://t.me/${BOT_USERNAME}`} target="_blank" rel="noopener noreferrer">
+            <span>✈️</span><span><strong>{t('telegram', lang)}</strong><small>@{BOT_USERNAME}</small></span>
           </a>
         </section>
         <section className="faq-section">

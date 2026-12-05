@@ -1,6 +1,4 @@
-export const API_BASE: string =
-  import.meta.env.VITE_API_BASE ??
-  (import.meta.env.DEV ? '' : "https://worker-production-7c481.up.railway.app");
+export const API_BASE: string = '';
 
 export function getToken(): string | null {
   return sessionStorage.getItem('admin_token');

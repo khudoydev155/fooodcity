@@ -3,7 +3,6 @@ import Chart from 'chart.js/auto';
 import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
 import { Uzbek } from 'flatpickr/dist/l10n/uz.js';
-import * as XLSX from 'xlsx';
 import { API_BASE, apiGet, apiPost, apiPut, apiDelete, apiUploadMenuImage, getToken } from './api';
 import type {
   AdminCtx, AdminOrder, AdminOrderStatus, AdminMenuItem, AdminCategory,
@@ -502,8 +501,10 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
   // Analitika ko'rsatkichlari davriy yangilanadi; buyurtmalar alohida sahifada kuzatiladi.
   useEffect(() => {
     const interval = setInterval(() => {
-      fetchStats();
-      renderAnalytics();
+      if (document.visibilityState === 'visible') {
+        fetchStats();
+        renderAnalytics();
+      }
     }, 30000);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -553,6 +554,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
         };
       });
 
+      const XLSX = await import('xlsx');
       const ws = XLSX.utils.json_to_sheet(excelData);
       ws['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 15 }];
       const wb = XLSX.utils.book_new();
@@ -996,9 +998,9 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 </div>
 
                 <div className="admin-order-contact-row">
-                  {order.users?.phone ? (
-                    <a href={`tel:${order.users.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish">
-                      📞 {order.users.phone}
+                  {(order.customer_phone || order.users?.phone) ? (
+                    <a href={`tel:${order.customer_phone || order.users?.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish">
+                      📞 {order.customer_phone || order.users?.phone}
                     </a>
                   ) : (
                     <span className="admin-order-muted">📞 Telefon yo'q</span>
@@ -1229,7 +1231,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       showToast(isEdit ? 'Muvaffaqiyatli tahrirlandi' : 'Saqlandi', 'success');
       closeModal();
       reload();
-    } catch (err) { showToast('Xatolik!', 'error'); }
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik!', 'error'); }
   };
 
   const setField = (k: keyof MenuFormState) =>
@@ -1688,7 +1690,7 @@ function CouponFormBody({ saveRef, ctx, reload }: {
       showToast('Saqlandi');
       closeModal();
       reload();
-    } catch (err) { showToast('Xatolik! Kupon saqlanmadi', 'error'); }
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik! Kupon saqlanmadi', 'error'); }
   };
 
   return (
