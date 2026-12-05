@@ -1,12 +1,10 @@
-import asyncio
 import logging
-import time
 from cachetools import TTLCache
 from aiogram import BaseMiddleware
 from aiogram.types import Message, CallbackQuery, Update
 from bot.database import db
 from bot.config import config
-from bot.locales.i18n import get_i18n
+from bot.middlewares.i18n import get_i18n
 
 logger = logging.getLogger(__name__)
 
@@ -98,21 +96,3 @@ def admin_required(func):
             return
         return await func(event, *args, **kwargs)
     return wrapper
-
-
-def role_required(role: str):
-    def decorator(func):
-        async def wrapper(event, *args, **kwargs):
-            user = getattr(event, "from_user", None)
-            if not user:
-                return
-            user_id = user.id
-            if user_id in config.SUPERADMIN_IDS:
-                return await func(event, *args, **kwargs)
-
-            user_role = await get_cached_role(user_id)
-            if user_role != role:
-                return
-            return await func(event, *args, **kwargs)
-        return wrapper
-    return decorator

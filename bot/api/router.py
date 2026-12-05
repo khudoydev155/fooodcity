@@ -4,12 +4,11 @@ import hmac
 from html import escape
 import json
 import logging
-import re
 import time
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
-from urllib.parse import parse_qsl, quote, urlparse
+from urllib.parse import quote, urlparse
 
 from aiohttp import web
 from cachetools import TTLCache
@@ -22,6 +21,10 @@ from bot.api.security import (
 )
 from bot.config import config
 from bot.database import VALID_ORDER_STATUSES, db
+from bot.services.otp_service import normalize_uz_phone
+from bot.services.payment_service import PaymentService
+from bot.utils.broadcast import send_telegram_broadcast
+from bot.utils.orders import clean_order_id
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +46,7 @@ def _get_user_checkout_lock(user_id: int) -> asyncio.Lock:
     return lock
 
 
-def _clean_order_id(raw_id: str) -> str:
-    return str(raw_id or "").replace("%23", "").lstrip("#").strip()
+_clean_order_id = clean_order_id
 
 
 def format_admin_order_notification(order: dict, title: str) -> str:
@@ -196,36 +198,6 @@ async def _notify_customer_order_status(bot, order_id: str, new_status: str) -> 
         logger.debug("Customer status notification failed for order %s: %s", order_id, e)
 
 
-def validate_init_data(init_data: str, bot_token: str) -> bool:
-    """Validates data received from the Telegram Mini App."""
-    try:
-        if not init_data or not bot_token:
-            return False
-
-        vals = dict(parse_qsl(init_data))
-        if "hash" not in vals:
-            return False
-
-        hash_str = vals.pop("hash")
-        data_check_str = "\n".join(f"{k}={v}" for k, v in sorted(vals.items()))
-
-        bot_token = bot_token.strip()
-        secret_key = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
-        calc_hash = hmac.new(secret_key, data_check_str.encode(), hashlib.sha256).hexdigest()
-
-        if not hmac.compare_digest(calc_hash, hash_str):
-            return False
-
-        auth_date = int(vals.get("auth_date", 0))
-        if not auth_date or (time.time() - auth_date) > INIT_DATA_MAX_AGE or (auth_date - time.time()) > 300:
-            return False
-
-        return True
-    except Exception as e:
-        logger.error(f"validate_init_data Exception: {e}")
-        return False
-
-
 def get_verified_user_id(request: web.Request) -> int | None:
     if "tg_user_id" in request:
         return request["tg_user_id"]
@@ -259,13 +231,10 @@ async def get_categories(request: web.Request):
 async def get_public_payment_methods(request: web.Request):
     """Returns which payment providers are configured and active."""
     s = await db.get_click_and_payme_settings()
-    click_enabled = bool(s.get("click_service_id") and s.get("click_merchant_id") and s.get("click_secret_key"))
-    payme_enabled = bool(s.get("payme_merchant_id") and s.get("payme_secret_key"))
-    return web.json_response({
-        "cash": True,
-        "click": click_enabled,
-        "payme": payme_enabled,
-    }, headers={"Cache-Control": "public, max-age=30"})
+    return web.json_response(
+        PaymentService.get_provider_availability(s),
+        headers={"Cache-Control": "public, max-age=30"},
+    )
 
 
 @routes.get("/api/user/orders")
@@ -364,18 +333,23 @@ async def get_order_status(request: web.Request):
         return web.json_response({"error": "Unauthorized"}, status=401)
 
     clean_id = _clean_order_id(request.match_info.get("order_id", ""))
-    for oid in (clean_id, "#" + clean_id):
-        result = await db._run_sync(
-            lambda oid=oid: db.client.table("orders")
-            .select("id, status, created_at, updated_at, payment_method, payment_status, payment_receipt_url, total")
-            .eq("id", oid)
-            .eq("user_id", user_id)
-            .execute()
-        )
-        if result.data:
-            return web.json_response(result.data[0])
+    order = await db.get_order_by_id(clean_id)
+    if not order or int(order.get("user_id") or 0) != int(user_id):
+        return web.json_response({"error": "Order not found"}, status=404)
 
-    return web.json_response({"error": "Order not found"}, status=404)
+    return web.json_response({
+        field: order.get(field)
+        for field in (
+            "id",
+            "status",
+            "created_at",
+            "updated_at",
+            "payment_method",
+            "payment_status",
+            "payment_receipt_url",
+            "total",
+        )
+    })
 
 
 @routes.post("/api/order/{order_id}/rate")
@@ -542,13 +516,7 @@ async def create_order_api(request: web.Request):
                 return web.json_response({"error": items_error}, status=400)
 
             # Phone validation
-            raw_phone = str(payload.get("phone") or "").strip()
-            clean_phone = None
-            digits = re.sub(r"[^\d]", "", raw_phone)
-            if digits.startswith("998") and len(digits) == 12:
-                clean_phone = f"+{digits}"
-            elif len(digits) == 9:
-                clean_phone = f"+998{digits}"
+            clean_phone = normalize_uz_phone(str(payload.get("phone") or ""))
 
             if clean_phone:
                 existing_phone = (user_data.get("phone") or "").strip() if user_data else ""
@@ -557,10 +525,9 @@ async def create_order_api(request: web.Request):
                 if not (user_data and existing_phone == clean_phone and user_data.get("phone_verified_at")):
                     await db.verify_user_phone(user_id, clean_phone)
             else:
-                existing_phone = (user_data.get("phone") or "").strip() if user_data else ""
-                existing_digits = re.sub(r"[^\d]", "", existing_phone)
-                if existing_digits.startswith("998") and len(existing_digits) == 12:
-                    payload["phone"] = f"+{existing_digits}"
+                existing_clean_phone = normalize_uz_phone((user_data.get("phone") or "") if user_data else "")
+                if existing_clean_phone:
+                    payload["phone"] = existing_clean_phone
                 else:
                     return web.json_response(
                         {"error": "Yetkazib berish uchun O'zbekiston telefon raqamingizni kiriting (+998 XX XXX XX XX)"},
@@ -598,16 +565,9 @@ async def create_order_api(request: web.Request):
                 return web.json_response({"error": "Noto'g'ri to'lov usuli"}, status=400)
             if p_method in ("click", "payme"):
                 cp_settings = await db.get_click_and_payme_settings()
-                if p_method == "click" and not (
-                    cp_settings.get("click_service_id")
-                    and cp_settings.get("click_merchant_id")
-                    and cp_settings.get("click_secret_key")
-                ):
-                    return web.json_response({"error": "Click to'lovi hozircha ulanmagan"}, status=400)
-                if p_method == "payme" and not (
-                    cp_settings.get("payme_merchant_id") and cp_settings.get("payme_secret_key")
-                ):
-                    return web.json_response({"error": "Payme to'lovi hozircha ulanmagan"}, status=400)
+                method_error = PaymentService.validate_method_enabled(p_method, cp_settings)
+                if method_error:
+                    return web.json_response({"error": method_error}, status=400)
 
             coupon_code = payload.get("coupon_code")
             discount, coupon_error = await validate_coupon_for_order(coupon_code, user_id, float(calculated_subtotal))
@@ -637,7 +597,6 @@ async def create_order_api(request: web.Request):
             payment_url = ""
             if p_method in ("click", "payme"):
                 try:
-                    from bot.services.payment_service import PaymentService
                     order_total = int(float(order.get("total") or 0))
                     return_url = f"{config.MINI_APP_URL}?order_id={order['id']}"
                     payment_url = await PaymentService.generate_payment_url(order["id"], p_method, order_total, return_url)
@@ -1213,26 +1172,8 @@ async def delete_coupon_api(request: web.Request):
 
 async def _run_broadcast(bot, msg: str) -> None:
     """Broadcast'ni barcha bloklanmagan foydalanuvchilarga yuboradi."""
-    from aiogram.exceptions import TelegramRetryAfter
-    user_ids = await db.get_all_active_user_ids()
-    safe_msg = escape(str(msg))
-    sent = 0
-    for uid in user_ids:
-        try:
-            await bot.send_message(uid, f"📢 <b>FOOD CITY</b>\n\n{safe_msg}", parse_mode="HTML")
-            sent += 1
-            if sent % 25 == 0:
-                await asyncio.sleep(1)
-        except TelegramRetryAfter as e:
-            await asyncio.sleep(e.retry_after + 0.5)
-            try:
-                await bot.send_message(uid, f"📢 <b>FOOD CITY</b>\n\n{safe_msg}", parse_mode="HTML")
-                sent += 1
-            except Exception:
-                pass
-        except Exception:
-            pass
-    logger.info(f"broadcast.finished sent={sent} total={len(user_ids)}")
+    sent, total = await send_telegram_broadcast(bot, msg)
+    logger.info(f"broadcast.finished sent={sent} total={total}")
 
 
 @routes.post("/api/admin/broadcast")
@@ -1246,7 +1187,9 @@ async def admin_broadcast_api(request: web.Request):
     if not msg:
         return web.json_response({"error": "No message"}, status=400)
 
-    bot = request.app["bot"]
+    bot = request.app.get("bot")
+    if not bot:
+        return web.json_response({"error": "Bot instance unavailable"}, status=503)
     asyncio.create_task(_run_broadcast(bot, msg))
     return web.json_response({"success": True, "message": "Yuborish boshlandi"})
 
@@ -1263,11 +1206,12 @@ async def get_payment_info_api(request: web.Request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     settings = await db.get_payment_settings()
     cp = await db.get_click_and_payme_settings()
+    availability = PaymentService.get_provider_availability(cp)
     return web.json_response({
         "card_number": settings.get("payment_card_number") or "",
         "card_holder": settings.get("payment_card_holder") or "",
-        "click_enabled": bool(cp.get("click_service_id") and cp.get("click_merchant_id") and cp.get("click_secret_key")),
-        "payme_enabled": bool(cp.get("payme_merchant_id") and cp.get("payme_secret_key")),
+        "click_enabled": availability["click"],
+        "payme_enabled": availability["payme"],
     })
 
 
@@ -1372,6 +1316,10 @@ def setup_cors(app: web.Application) -> None:
     if origins:
         defaults = {origin: opts for origin in origins}
     else:
+        if not (config.LOCAL_API_ONLY or config.LOCAL_POLLING):
+            logger.warning(
+                "CORS allowlist is empty in production; falling back to '*'. Set ALLOWED_CORS_ORIGINS / MINI_APP_URL / WEB_APP_URL."
+            )
         defaults = {"*": opts}
     cors = aiohttp_cors.setup(app, defaults=defaults)
     for route in list(app.router.routes()):

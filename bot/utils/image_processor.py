@@ -173,11 +173,6 @@ async def process_image(data: bytes) -> ProcessedImage:
     return await asyncio.to_thread(_process_image_sync, data)
 
 
-async def validate_and_process(data: bytes) -> ProcessedImage:
-    validate_image(data)
-    return await process_image(data)
-
-
 __all__ = [
     "ImageValidationError",
     "ImageProcessingError",
@@ -185,5 +180,4 @@ __all__ = [
     "ProcessedImage",
     "validate_image",
     "process_image",
-    "validate_and_process",
 ]

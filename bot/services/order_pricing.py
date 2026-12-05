@@ -19,6 +19,7 @@ from typing import Optional
 
 from bot.config import config
 from bot.database import db
+from bot.utils.pricing import compute_order_totals
 
 
 @dataclass(frozen=True)
@@ -108,9 +109,13 @@ async def calculate_order_quote(
         else:
             points_to_deduct = points_max_redeemable
 
-    points_used_uzs = points_to_deduct * point_value
-    total = max(0, int(subtotal) + delivery_fee - coupon_discount - points_used_uzs)
-    points_earned = int(subtotal) // 1000
+    points_to_deduct, points_used_uzs, points_earned, total = compute_order_totals(
+        subtotal=subtotal,
+        delivery_fee=delivery_fee,
+        discount=coupon_discount,
+        requested_points_uzs=points_to_deduct * point_value,
+        point_value=point_value,
+    )
 
     return (
         OrderQuoteResult(

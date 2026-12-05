@@ -343,7 +343,7 @@ async def cmd_myid(message: Message):
 
 
 @router.message(Command("help"))
-async def cmd_help(message: Message, i18n: dict):
+async def cmd_help(message: Message):
     text = (
         "/start - Boshlash\n"
         "/profile - Profil\n"

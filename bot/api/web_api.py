@@ -156,15 +156,9 @@ async def get_public_config_api(request: web.Request):
             if sys_settings:
                 is_active = bool(sys_settings.get("is_active", True))
                 disabled_message = str(sys_settings.get("bot_disabled_message") or "")
-            click_enabled = bool(
-                cp_settings.get("click_service_id")
-                and cp_settings.get("click_merchant_id")
-                and cp_settings.get("click_secret_key")
-            )
-            payme_enabled = bool(
-                cp_settings.get("payme_merchant_id")
-                and cp_settings.get("payme_secret_key")
-            )
+            availability = PaymentService.get_provider_availability(cp_settings)
+            click_enabled = availability["click"]
+            payme_enabled = availability["payme"]
         except Exception as exc:
             logger.warning("Public config settings lookup failed: %s", exc)
 
@@ -423,16 +417,9 @@ async def create_web_order_api(request: web.Request):
                 return web.json_response({"error": "Noto'g'ri to'lov usuli"}, status=400)
             if p_method in ("click", "payme"):
                 cp_settings = await db.get_click_and_payme_settings()
-                if p_method == "click" and not (
-                    cp_settings.get("click_service_id")
-                    and cp_settings.get("click_merchant_id")
-                    and cp_settings.get("click_secret_key")
-                ):
-                    return web.json_response({"error": "Click to'lovi hozircha ulanmagan"}, status=400)
-                if p_method == "payme" and not (
-                    cp_settings.get("payme_merchant_id") and cp_settings.get("payme_secret_key")
-                ):
-                    return web.json_response({"error": "Payme to'lovi hozircha ulanmagan"}, status=400)
+                method_error = PaymentService.validate_method_enabled(p_method, cp_settings)
+                if method_error:
+                    return web.json_response({"error": method_error}, status=400)
 
             lang = str(payload.get("language") or "uz").lower().strip()
             if lang not in ("uz", "ru", "en"):

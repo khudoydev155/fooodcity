@@ -48,6 +48,32 @@ class ClickError:
 class PaymentService:
     """Click va Payme to'lov tizimlari uchun fail-closed biznes-mantiq va xavfsizlik servisi."""
 
+    @staticmethod
+    def get_provider_availability(settings: dict) -> dict[str, bool]:
+        return {
+            "cash": True,
+            "click": bool(
+                settings.get("click_service_id")
+                and settings.get("click_merchant_id")
+                and settings.get("click_secret_key")
+            ),
+            "payme": bool(
+                settings.get("payme_merchant_id")
+                and settings.get("payme_secret_key")
+            ),
+        }
+
+    @classmethod
+    def validate_method_enabled(cls, payment_method: str, settings: dict) -> str | None:
+        availability = cls.get_provider_availability(settings)
+        if payment_method not in availability:
+            return "Noto'g'ri to'lov usuli"
+        if payment_method == "click" and not availability["click"]:
+            return "Click to'lovi hozircha ulanmagan"
+        if payment_method == "payme" and not availability["payme"]:
+            return "Payme to'lovi hozircha ulanmagan"
+        return None
+
     # ── 1. To'lov havolalarini generatsiya qilish ───────────────────────────
     @staticmethod
     async def generate_payment_url(

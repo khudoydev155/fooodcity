@@ -4,7 +4,6 @@ import uuid
 from html import escape
 
 from aiogram import Bot, F, Router
-from aiogram.exceptions import TelegramRetryAfter
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -14,6 +13,8 @@ from bot.config import config
 from bot.database import db
 from bot.middlewares.auth import invalidate_user_cache, is_admin
 from bot.services.image_service import ImageService, ImageServiceError
+from bot.utils.broadcast import send_telegram_broadcast
+from bot.utils.orders import clean_order_id
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -21,10 +22,7 @@ router = Router()
 
 def _parse_cb_order_id(raw: str) -> str:
     """Normalizes order IDs from both legacy ('ORD261126-001') and clean ('261126-001') callbacks."""
-    val = str(raw or "").strip()
-    if val.startswith("ORD"):
-        val = val[3:]
-    return val.lstrip("#")
+    return clean_order_id(raw, strip_ord_prefix=True)
 
 
 class FakeCall:
@@ -676,25 +674,8 @@ async def adm_br_send(call: CallbackQuery, state: FSMContext, bot: Bot, **kwargs
 
 
 async def _run_telegram_broadcast(bot: Bot, msg: str, notify_message) -> None:
-    user_ids = await db.get_all_active_user_ids()
-    safe_msg = escape(str(msg))
-    sent = 0
-    for uid in user_ids:
-        try:
-            await bot.send_message(uid, f"📢 <b>FOOD CITY</b>\n\n{safe_msg}", parse_mode="HTML")
-            sent += 1
-            if sent % 25 == 0:
-                await asyncio.sleep(1)
-        except TelegramRetryAfter as e:
-            await asyncio.sleep(e.retry_after + 0.5)
-            try:
-                await bot.send_message(uid, f"📢 <b>FOOD CITY</b>\n\n{safe_msg}", parse_mode="HTML")
-                sent += 1
-            except Exception:
-                pass
-        except Exception:
-            pass
-    logger.info(f"telegram_broadcast.finished sent={sent} total={len(user_ids)}")
+    sent, total = await send_telegram_broadcast(bot, msg)
+    logger.info(f"telegram_broadcast.finished sent={sent} total={total}")
     try:
         await notify_message.answer(f"✅ Yakunlandi: {sent} ta foydalanuvchiga yuborildi.")
     except Exception:

@@ -135,7 +135,8 @@ function Login({ onAuth, showToast }: {
     const script = document.createElement('script');
     script.async = true;
     script.src = 'https://telegram.org/js/telegram-widget.js?22';
-    script.setAttribute('data-telegram-login', 'foood_city_official_bot');
+    const botLogin = String(import.meta.env.VITE_BOT_USERNAME || 'foood_city_official_bot').replace(/^@/, '');
+    script.setAttribute('data-telegram-login', botLogin);
     script.setAttribute('data-size', 'large');
     script.setAttribute('data-radius', '8');
     script.setAttribute('data-onauth', 'onTelegramAuth(user)');
@@ -279,7 +280,7 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
           : `🔔 ${freshOrders.length} ta yangi buyurtma keldi!`;
         showToast(msg, 'success');
         if (window.Notification && Notification.permission === 'granted') {
-          new Notification('🍔 Yangi Buyurtma!', { body: msg, icon: '/favicon.ico' });
+          new Notification('🍔 Yangi Buyurtma!', { body: msg });
         }
         if (currentPage === 'orders' || currentPage === 'dashboard') {
           setRefreshTick(t => t + 1);

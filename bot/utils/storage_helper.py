@@ -157,16 +157,10 @@ async def archive_file(product_code: str, original_path: str) -> str:
         raise StorageError(str(exc)) from exc
 
 
-async def get_public_url(path: str) -> str:
-    storage = _get_storage()
-    return storage.get_public_url(_normalize_object_path(path))
-
-
 __all__ = [
     "upload_file",
     "delete_file",
     "archive_file",
-    "get_public_url",
     "UploadError",
     "DeleteError",
     "StorageError",

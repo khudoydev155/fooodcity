@@ -2,10 +2,11 @@ import asyncio
 import html
 import logging
 from aiohttp import web
-from bot.api.router import _clean_order_id, get_verified_user_id, routes, verify_admin_token
+from bot.api.router import get_verified_user_id, routes, verify_admin_token
 from bot.config import config
 from bot.database import db
 from bot.services.payment_service import ClickError, PaymentService
+from bot.utils.orders import clean_order_id as _clean_order_id
 
 logger = logging.getLogger(__name__)
 
@@ -226,20 +227,17 @@ async def get_admin_click_payme_settings(request: web.Request):
             return "******"
         return f"{k[:3]}...{k[-3:]}"
 
+    availability = PaymentService.get_provider_availability(settings)
     return web.json_response({
         "click_service_id": settings.get("click_service_id") or "",
         "click_merchant_id": settings.get("click_merchant_id") or "",
         "click_merchant_user_id": settings.get("click_merchant_user_id") or "",
         "click_secret_key_masked": mask_key(settings.get("click_secret_key") or ""),
-        "click_is_configured": bool(
-            settings.get("click_service_id")
-            and settings.get("click_merchant_id")
-            and settings.get("click_secret_key")
-        ),
+        "click_is_configured": availability["click"],
         "payme_merchant_id": settings.get("payme_merchant_id") or "",
         "payme_secret_key_masked": mask_key(settings.get("payme_secret_key") or ""),
         "payme_test_mode": settings.get("payme_test_mode", True),
-        "payme_is_configured": bool(settings.get("payme_merchant_id") and settings.get("payme_secret_key")),
+        "payme_is_configured": availability["payme"],
     })
 
 

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from cachetools import TTLCache
 from supabase import Client, create_client
 from bot.config import config
+from bot.utils.pricing import compute_order_totals
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,24 @@ def _utc_now_iso() -> str:
 
 def _parse_iso(ts: str) -> datetime:
     return datetime.fromisoformat(ts.replace("Z", "+00:00"))
+
+
+def _resolve_date_range(start_date=None, end_date=None, *, log_prefix: str | None = None) -> tuple[datetime, datetime]:
+    now = datetime.now(TASHKENT_TZ)
+    default_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        start_dt = _parse_iso(start_date) if start_date else default_start
+    except Exception:
+        if log_prefix:
+            logger.debug(f"{log_prefix}: invalid start_date={start_date!r}, using today")
+        start_dt = default_start
+    try:
+        end_dt = _parse_iso(end_date) if end_date else now
+    except Exception:
+        if log_prefix:
+            logger.debug(f"{log_prefix}: invalid end_date={end_date!r}, using now")
+        end_dt = now
+    return start_dt, end_dt
 
 
 def _sanitize_postgrest_search(raw: str) -> str:
@@ -454,20 +473,12 @@ class DatabaseManager:
                 return {"_error": "Ball qiymati manfiy bo'lishi mumkin emas"}
 
             discount = min(discount, calculated_subtotal)
-            point_value = max(1, int(config.LOYALTY_POINTS_VALUE or 10))
-            max_points_uzs = int(calculated_subtotal * 0.30)
-            capped_points_uzs = min(raw_points_used, max_points_uzs)
-            # Align UZS deducted with exact integer loyalty points deducted in SQL
-            points_to_deduct = capped_points_uzs // point_value
-            points_used_uzs = points_to_deduct * point_value
-
-            remaining_after_discount = max(0, calculated_subtotal - discount)
-            if points_used_uzs > remaining_after_discount:
-                points_to_deduct = remaining_after_discount // point_value
-                points_used_uzs = points_to_deduct * point_value
-
-            final_total = max(0, calculated_subtotal + delivery_fee - discount - points_used_uzs)
-            points_earned = calculated_subtotal // 1000  # 1 point per 1000 UZS
+            _, points_used_uzs, points_earned, final_total = compute_order_totals(
+                subtotal=calculated_subtotal,
+                delivery_fee=delivery_fee,
+                discount=discount,
+                requested_points_uzs=raw_points_used,
+            )
 
             payment_method = str(payload.get("payment_method") or "cash").lower().strip()
             if payment_method not in VALID_PAYMENT_METHODS:
@@ -568,17 +579,7 @@ class DatabaseManager:
 
     async def get_admin_stats(self, start_date=None, end_date=None):
         try:
-            now = datetime.now(TASHKENT_TZ)
-            try:
-                start_dt = _parse_iso(start_date) if start_date else now.replace(hour=0, minute=0, second=0, microsecond=0)
-            except Exception:
-                logger.debug(f"get_admin_stats: invalid start_date={start_date!r}, using today")
-                start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            try:
-                end_dt = _parse_iso(end_date) if end_date else now
-            except Exception:
-                logger.debug(f"get_admin_stats: invalid end_date={end_date!r}, using now")
-                end_dt = now
+            start_dt, end_dt = _resolve_date_range(start_date, end_date, log_prefix="get_admin_stats")
 
             diff = end_dt - start_dt
             prior_start_dt = start_dt - diff
@@ -770,15 +771,7 @@ class DatabaseManager:
     async def get_admin_analytics(self, start_date=None, end_date=None):
         """Returns aggregated analytics for Chart.js with consistent local timezone alignment."""
         try:
-            now = datetime.now(TASHKENT_TZ)
-            try:
-                start_dt = _parse_iso(start_date) if start_date else now.replace(hour=0, minute=0, second=0, microsecond=0)
-            except Exception:
-                start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            try:
-                end_dt = _parse_iso(end_date) if end_date else now
-            except Exception:
-                end_dt = now
+            start_dt, end_dt = _resolve_date_range(start_date, end_date)
 
             if start_dt.tzinfo is None:
                 start_dt = start_dt.replace(tzinfo=TASHKENT_TZ)
@@ -953,17 +946,6 @@ class DatabaseManager:
             return res.data if res.data else []
         except Exception as e:
             logger.error(f"get_all_menu() failed: {e}")
-            return []
-
-    async def get_menu_items(self, available_only: bool = False):
-        try:
-            query = self.client.table("menu_items").select("*").eq("is_deleted", False)
-            if available_only:
-                query = query.eq("is_available", True)
-            res = await self._run_sync(query.order("sort_order").execute)
-            return res.data if res.data else []
-        except Exception as e:
-            logger.error(f"Error get_menu_items: {e}")
             return []
 
     def _build_menu_item_row(self, data: dict, created_by: int = 0, item_id: str | None = None) -> dict:
@@ -1194,83 +1176,36 @@ class DatabaseManager:
             logger.error(f"mark_order_payment_cancelled({order_id}) failed: {e}")
             return False
 
-    async def get_order_owner(self, order_id: str) -> dict | None:
+    async def _set_order_payment_status(self, order_id: str, admin_id: int, payment_status: str, op_name: str) -> bool:
         try:
-            res = await self._run_sync(
-                self.client.table("orders").select("user_id, payment_method, payment_status").eq("id", order_id).single().execute
-            )
-            return res.data
-        except Exception as e:
-            logger.error(f"get_order_owner({order_id}) failed: {e}")
-            return None
+            confirmed_by = None
+            if admin_id > 0:
+                admin_res = await self._run_sync(
+                    self.client.table("users").select("id").eq("id", admin_id).limit(1).execute
+                )
+                if admin_res.data:
+                    confirmed_by = admin_id
 
-    async def save_payment_receipt(self, order_id: str, receipt_url: str) -> bool:
-        try:
             res = await self._run_sync(
                 self.client.table("orders")
                 .update({
-                    "payment_receipt_url": receipt_url,
-                    "payment_receipt_uploaded_at": _utc_now_iso(),
-                    "payment_status": "pending",
+                    "payment_status": payment_status,
+                    "payment_confirmed_by": confirmed_by,
+                    "payment_confirmed_at": _utc_now_iso(),
                 })
                 .eq("id", order_id)
-                .neq("payment_status", "paid")
                 .execute
             )
             return bool(res.data)
-        except Exception as e:
-            logger.error(f"save_payment_receipt({order_id}) failed: {e}")
-            return False
+        except Exception:
+            logger.exception("%s(%s) failed", op_name, order_id)
+            raise
 
     async def confirm_payment(self, order_id: str, admin_id: int) -> bool:
-        try:
-            confirmed_by = None
-            if admin_id > 0:
-                admin_res = await self._run_sync(
-                    self.client.table("users").select("id").eq("id", admin_id).limit(1).execute
-                )
-                if admin_res.data:
-                    confirmed_by = admin_id
-
-            res = await self._run_sync(
-                self.client.table("orders")
-                .update({
-                    "payment_status": "paid",
-                    "payment_confirmed_by": confirmed_by,
-                    "payment_confirmed_at": _utc_now_iso(),
-                })
-                .eq("id", order_id)
-                .execute
-            )
-            return bool(res.data)
-        except Exception:
-            logger.exception("confirm_payment(%s) failed", order_id)
-            raise
+        return await self._set_order_payment_status(order_id, admin_id, "paid", "confirm_payment")
 
     async def reject_payment(self, order_id: str, admin_id: int) -> bool:
-        try:
-            confirmed_by = None
-            if admin_id > 0:
-                admin_res = await self._run_sync(
-                    self.client.table("users").select("id").eq("id", admin_id).limit(1).execute
-                )
-                if admin_res.data:
-                    confirmed_by = admin_id
-
-            res = await self._run_sync(
-                self.client.table("orders")
-                .update({
-                    "payment_status": "rejected",
-                    "payment_confirmed_by": confirmed_by,
-                    "payment_confirmed_at": _utc_now_iso(),
-                })
-                .eq("id", order_id)
-                .execute
-            )
-            return bool(res.data)
-        except Exception:
-            logger.exception("reject_payment(%s) failed", order_id)
-            raise
+        return await self._set_order_payment_status(order_id, admin_id, "rejected", "reject_payment")
 
     # ADMIN: COURIERS
     async def get_couriers(self):
@@ -1755,48 +1690,6 @@ class DatabaseManager:
         except Exception as e:
             logger.error(f"Error update_menu_item_image_urls: {e}")
             return False
-
-    async def get_archived_images_older_than(self, days: int) -> list[dict]:
-        try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-            res = await self._run_sync(
-                self.client.table("menu_item_images")
-                .select("*")
-                .eq("is_archived", True)
-                .eq("is_deleted", False)
-                .lt("archived_at", cutoff)
-                .execute
-            )
-            return res.data if res.data else []
-        except Exception as e:
-            logger.error(f"Error get_archived_images_older_than: {e}")
-            return []
-
-    async def delete_image_records(self, image_ids: list[str]) -> bool:
-        try:
-            await self._run_sync(
-                self.client.table("menu_item_images")
-                .update({
-                    "is_deleted": True,
-                    "deleted_at": _utc_now_iso(),
-                })
-                .in_("id", image_ids)
-                .execute
-            )
-            return True
-        except Exception as e:
-            logger.error(f"Error delete_image_records: {e}")
-            return False
-
-    # BACKWARD COMPATIBILITY ALIASES
-    async def get_all_orders(self, status: str = None):
-        return await self.get_admin_orders(status=status)
-
-    async def block_user(self, user_id: int):
-        return await self.update_user_block(user_id, True)
-
-    async def unblock_user(self, user_id: int):
-        return await self.update_user_block(user_id, False)
 
 
 db = DatabaseManager()

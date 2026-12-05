@@ -3,7 +3,6 @@ import Chart from 'chart.js/auto';
 import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
 import { Uzbek } from 'flatpickr/dist/l10n/uz.js';
-import * as XLSX from 'xlsx';
 import { API_BASE, apiGet, apiPost, apiPut, apiDelete, apiUploadMenuImage, getToken } from './api';
 import type {
   AdminCtx, AdminOrder, AdminOrderStatus, AdminMenuItem, AdminCategory,
@@ -555,6 +554,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
         };
       });
 
+      const XLSX = await import('xlsx');
       const ws = XLSX.utils.json_to_sheet(excelData);
       ws['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 15 }];
       const wb = XLSX.utils.book_new();

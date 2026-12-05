@@ -1,6 +1,9 @@
 import json
+import logging
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import Any, Dict, List
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -52,7 +55,6 @@ class Settings(BaseSettings):
     ADMIN_PIN: str = "111111"
 
     # ── Business Rules ─────────────────────────────────────────
-    LOYALTY_POINTS_PER_ORDER: int = 10
     LOYALTY_POINTS_VALUE: int = 10
     DELIVERY_FEE: int = 15000
     PORT: int = 8000
@@ -210,3 +212,11 @@ def validate_startup_config(cfg: "Settings") -> None:
         raise RuntimeError(
             f"❌ Konfiguratsiya xatosi — bot ISHGA TUSHMAYDI, avval tuzating:\n{details}"
         )
+
+    is_prod = not (cfg.LOCAL_API_ONLY or cfg.LOCAL_POLLING)
+    if is_prod and cfg.WEB_APP_URL and len((cfg.WEB_JWT_SECRET or "").strip().encode("utf-8")) < 32:
+        logger.warning(
+            "WEB_APP_URL is set in production mode, but WEB_JWT_SECRET is missing or shorter than 32 bytes; web auth endpoints will return 503."
+        )
+    if is_prod and not cfg.ADMIN_CHAT_ID and not cfg.SUPERADMIN_IDS:
+        logger.warning("ADMIN_CHAT_ID and SUPERADMIN_IDS are unset; Telegram admin alerts/commands will have no recipients.")
