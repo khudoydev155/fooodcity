@@ -1,0 +1,9 @@
+node_modules
+.next
+dev-mock
+tests
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+.git

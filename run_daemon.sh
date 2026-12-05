@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -e
 
-PROJECT_DIR="/home/khudoydev/Projects/fooodcity"
-CLOUDFLARED="/home/khudoydev/.local/bin/cloudflared"
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CLOUDFLARED="${CLOUDFLARED:-$(command -v cloudflared || echo "$HOME/.local/bin/cloudflared")}"
 LOG_DIR="/tmp/foodcity_logs"
 mkdir -p "$LOG_DIR"
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-PROJECT_DIR="/home/khudoydev/Projects/fooodcity"
 LOG_DIR="/tmp/foodcity_logs"
 echo "FoodCity jarayonlari to'xtatilmoqda..."
 
