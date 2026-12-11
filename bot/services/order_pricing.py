@@ -2,7 +2,7 @@
 Authoritative server-side order pricing & quote calculator.
 
 Mirrors the exact rules enforced by `bot/database.py:create_order` and the
-`create_order_atomic` PostgreSQL RPC so web quotes and created orders match
+`create_order_atomic` PostgreSQL function so web quotes and created orders match
 bit-for-bit:
   - Items validated strictly against live DB menu prices and availability
   - Delivery fee: config.DELIVERY_FEE for delivery, 0 for pickup

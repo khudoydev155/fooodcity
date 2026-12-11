@@ -182,7 +182,7 @@ async def security_middleware(request: web.Request, handler):
             uid = payload.get("id")
             if isinstance(uid, int) and uid > 0:
                 from bot.database import db
-                if db.client is not None:
+                if db.is_configured:
                     from bot.middlewares.auth import get_cached_role
                     live_role = await get_cached_role(uid)
                     if not live_role or live_role != payload.get("role"):

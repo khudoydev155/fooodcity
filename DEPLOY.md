@@ -4,15 +4,16 @@ Bu hujjat loyihani **noldan** to'liq ishga tushirish bo'yicha bosqichma-bosqich 
 
 ---
 
-## 📐 Arxitektura — 3 ta mustaqil qism
+## 📐 Arxitektura — 4 ta mustaqil qism
 
 Loyiha uchta alohida bo'lakdan iborat, ular bir-biri bilan URL orqali bog'lanadi:
 
 | Qism | Nima | Qayerda ishlaydi |
 |------|------|------------------|
-| **1. Ma'lumotlar bazasi** | PostgreSQL + Storage + Realtime | Supabase |
-| **2. Backend (API + bot)** | Python/aiogram, REST API va Telegram webhook | Railway (Docker) |
-| **3. Frontend** | React + TypeScript (mijoz + admin) | Vercel yoki Netlify (statik) |
+| **1. Ma'lumotlar bazasi** | PostgreSQL (direct `DATABASE_URL`) | PostgreSQL cluster/service |
+| **2. Media saqlash** | Storage + Realtime | Supabase |
+| **3. Backend (API + bot)** | Python/aiogram, REST API va Telegram webhook | Railway (Docker) |
+| **4. Frontend** | React + TypeScript (mijoz + admin) | Vercel yoki Netlify (statik) |
 
 > **Muhim:** Backend frontendni o'z ichida tarqatmaydi. Frontend alohida statik hosting'ga chiqariladi. Ular bir-birini faqat URL orqali topadi.
 
@@ -21,7 +22,8 @@ Loyiha uchta alohida bo'lakdan iborat, ular bir-biri bilan URL orqali bog'lanadi
 Foydalanuvchi (Telegram)
       │
       ▼
-Frontend (Vercel)  ──API so'rovlari──►  Backend (Railway)  ──►  Supabase (DB)
+Frontend (Vercel)  ──API so'rovlari──►  Backend (Railway)  ──►  PostgreSQL
+                                                              └──► Supabase Storage
    index.html                              REST API
    admin.html                              Telegram webhook
 ```
@@ -39,32 +41,33 @@ Frontend (Vercel)  ──API so'rovlari──►  Backend (Railway)  ──►  
 
 ---
 
-## 1️⃣ QADAM — Supabase (ma'lumotlar bazasi)
+## 1️⃣ QADAM — PostgreSQL va Supabase Storage
 
-### 1.1. Loyiha yaratish
+Bot jadval va tranzaksiya so'rovlarini `DATABASE_URL` orqali PostgreSQL'ga
+to'g'ridan-to'g'ri yuboradi. Klasterdagi test deploymentida ushbu URL
+PostgreSQL service'iga, masalan bot bilan bir namespace ichidagi `postgres`
+service'iga qarashi kerak. Bazada loyiha schema'si va migrations oldindan
+qo'llangan bo'lishi lozim.
+`postgres` service DNS'i faqat klaster ichidan ishlaydi; Railway'da ishlaydigan
+bot uchun PostgreSQL'ning tashqaridan yetib boriladigan private/public URL'i
+kerak.
+
+### 1.1. PostgreSQL schema
+`supabase/schema.sql` va `supabase/migrations/` ichidagi kerakli SQL'larni
+klasterdagi PostgreSQL'ga qo'llang. `DATABASE_URL` — PostgreSQL connection
+string; uni Railway/Kubernetes secret sifatida bering, repoga yozmang.
+
+### 1.2. Supabase Storage yaratish
 1. [supabase.com](https://supabase.com) → **New Project**.
-2. Nom, kuchli **database parol** (saqlab qo'ying) va region tanlang.
-3. Loyiha tayyor bo'lguncha ~2 daqiqa kuting.
-
-### 1.2. SQL skriptlarni ISHGA TUSHIRISH (ketma-ketlik muhim!)
-**Supabase Dashboard → SQL Editor → New query** oynasida quyidagi fayllarni **shu tartibda** birma-bir joylashtirib **Run** bosing:
-
-| № | Fayl | Vazifasi |
-|---|------|----------|
-| 1 | `supabase/schema.sql` | Jadvallarni yaratadi (users, orders, menu_items...) |
-| 2 | `supabase/migrations/001_phase1_foundation.sql` | Kategoriya/kod tizimi, triggerlar |
-| 3 | `supabase/rls_policies.sql` | Xavfsizlik siyosatlari (RLS) |
-| 4 | `supabase/migrations/002_order_atomic_and_rating.sql` | ⚠️ **Buyurtma tranzaksiyasi + baholash** (yangi, majburiy!) |
-| 5 | `supabase/seed.sql` | Namuna taomlar (ixtiyoriy — test uchun) |
-
-> ⚠️ **002 migratsiyani albatta bajaring.** Busiz buyurtma berish, ball hisoblash va baholash ishlamaydi.
+2. Frontendda ishlatiladigan Supabase URL/key'larni hamda backenddagi Storage
+   service key'ni xavfsiz joyda saqlang.
 
 ### 1.3. Storage bucket yaratish (taom rasmlari uchun)
 1. **Storage → New bucket**.
 2. Nom: `menu-images` (aynan shunday).
 3. **Public bucket** belgisini **yoqing** (rasmlar hammaga ko'rinishi uchun).
 
-### 1.4. Realtime yoqish (menyu jonli yangilanishi uchun)
+### 1.4. Realtime yoqish (frontend jonli menyusi ishlatsa)
 1. **Database → Replication** (yoki **Realtime**).
 2. `menu_items` jadvalini toping va Realtime'ni **yoqing**.
 
@@ -102,8 +105,9 @@ Railway'da **Variables** bo'limiga quyidagilarni kiriting:
 # ── Asosiy ──
 BOT_TOKEN=123456:ABC...                    # BotFather bergan token
 SUPABASE_URL=https://xxxxx.supabase.co     # 1.5-qadam
-SUPABASE_SERVICE_KEY=eyJ...                # service_role (MAXFIY!)
+SUPABASE_SERVICE_KEY=eyJ...                # Storage service_role (MAXFIY!)
 SUPABASE_ANON_KEY=eyJ...                   # anon public
+DATABASE_URL=postgresql://user:password@postgres:5432/fastfood  # bot pod klaster ichida bo'lsa
 
 # ── URL manzillar ──
 MINI_APP_URL=https://your-app.vercel.app/index.html

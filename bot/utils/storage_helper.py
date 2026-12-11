@@ -26,8 +26,8 @@ class DeleteError(StorageError):
 
 def _get_client() -> Client:
     from bot.database import db
-    if db.client is not None:
-        return db.client
+    if db.storage_client is not None:
+        return db.storage_client
     url = config.SUPABASE_URL or os.getenv("PROJECT_URL")
     key = config.SUPABASE_SERVICE_KEY or os.getenv("SERVICE_ROLE")
     if not url or not key:

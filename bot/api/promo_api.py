@@ -47,14 +47,10 @@ async def get_admin_promotions(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("promotional_content")
-            .select(PROMO_FIELDS)
-            .order("kind")
-            .order("sort_order")
-            .execute()
+        result = await db._query(
+            f"SELECT {PROMO_FIELDS} FROM promotional_content ORDER BY kind, sort_order"
         )
-        return web.json_response(result.data or [])
+        return web.json_response(result)
     except Exception:
         logger.exception("Admin promotions query failed")
         return web.json_response({"error": "Promolarni yuklab bo'lmadi"}, status=503)
@@ -109,14 +105,16 @@ async def upload_promotion_image(request: web.Request):
 
     object_path = f"promotions/{uuid.uuid4().hex}.webp"
     try:
+        if db.storage_client is None:
+            raise RuntimeError("Supabase Storage credentials are not configured")
         await db._run_sync(
-            lambda: db.client.storage.from_(PROMO_IMAGE_BUCKET).upload(
+            lambda: db.storage_client.storage.from_(PROMO_IMAGE_BUCKET).upload(
                 object_path,
                 webp_bytes,
                 file_options={"content-type": "image/webp", "upsert": "false"},
             )
         )
-        image_url = db.client.storage.from_(PROMO_IMAGE_BUCKET).get_public_url(object_path)
+        image_url = db.storage_client.storage.from_(PROMO_IMAGE_BUCKET).get_public_url(object_path)
         return web.json_response({"image_url": image_url})
     except Exception:
         logger.exception("Promotion image upload failed")
@@ -173,11 +171,9 @@ async def create_promotion(request: web.Request):
     if row is None:
         return web.json_response({"error": "Promo turi, rasm, tartib yoki havolani tekshiring"}, status=400)
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("promotional_content").insert(row).execute()
-        )
+        result = await db._insert_row("promotional_content", row)
         db.invalidate_promo_cache()
-        return web.json_response(result.data[0] if result.data else row, status=201)
+        return web.json_response(result or row, status=201)
     except Exception:
         logger.exception("Promotion create failed")
         return web.json_response({"error": "Promoni saqlab bo'lmadi"}, status=503)
@@ -195,16 +191,13 @@ async def update_promotion(request: web.Request):
     if row is None:
         return web.json_response({"error": "Promo turi, rasm, tartib yoki havolani tekshiring"}, status=400)
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("promotional_content")
-            .update(row)
-            .eq("id", request.match_info["promo_id"])
-            .execute()
+        rows = await db._update_rows(
+            "promotional_content", row, {"id": request.match_info["promo_id"]}
         )
-        if not result.data:
+        if not rows:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
         db.invalidate_promo_cache()
-        return web.json_response(result.data[0])
+        return web.json_response(rows[0])
     except Exception:
         logger.exception("Promotion update failed")
         return web.json_response({"error": "Promoni yangilab bo'lmadi"}, status=503)
@@ -215,13 +208,11 @@ async def delete_promotion(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("promotional_content")
-            .delete()
-            .eq("id", request.match_info["promo_id"])
-            .execute()
+        rows = await db._query(
+            "DELETE FROM promotional_content WHERE id = %s RETURNING id",
+            (request.match_info["promo_id"],),
         )
-        if not result.data:
+        if not rows:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
         db.invalidate_promo_cache()
         return web.json_response({"success": True})

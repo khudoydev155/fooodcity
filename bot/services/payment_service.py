@@ -752,16 +752,15 @@ class PaymentService:
         to_iso = datetime.fromtimestamp(to_ms / 1000, tz=timezone.utc).isoformat()
 
         try:
-            res = await db._run_sync(
-                db.client.table("payment_transactions")
-                .select("*")
-                .eq("provider", "payme")
-                .gte("created_at", from_iso)
-                .lte("created_at", to_iso)
-                .execute
+            transactions = await db._query(
+                """
+                SELECT * FROM payment_transactions
+                WHERE provider = %s AND created_at >= %s AND created_at <= %s
+                """,
+                ("payme", from_iso, to_iso),
             )
             transactions_list = []
-            for row in (res.data or []):
+            for row in transactions:
                 c_ms = int(datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp() * 1000)
                 p_ms = (
                     int(datetime.fromisoformat(row["perform_time"].replace("Z", "+00:00")).timestamp() * 1000)

@@ -272,11 +272,10 @@ async def update_admin_click_payme_settings(request: web.Request):
 
     if updates:
         try:
-            await db._run_sync(
-                db.client.table("system_settings")
-                .update(updates)
-                .eq("id", "foodcity_bot")
-                .execute
+            await db._update_rows(
+                "system_settings",
+                updates,
+                {"id": "foodcity_bot"},
             )
             db.invalidate_settings_cache()
             return web.json_response({"success": True, "message": "To'lov sozlamalari yangilandi"})

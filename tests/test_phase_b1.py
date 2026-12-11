@@ -1,8 +1,8 @@
 """
 Phase B1 backend compatibility, security, and Mini App regression tests.
 
-Runs offline using aiohttp.test_utils + in-memory fake Supabase client/RPCs
-and unittest.mock (no real Supabase or Telegram network calls).
+Runs offline using aiohttp.test_utils + an in-memory PostgreSQL query fake
+and unittest.mock (no live database, storage, or Telegram network calls).
 """
 
 import hashlib
@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
+from psycopg.types.json import Jsonb
 
 from bot.api import admin_api, payments_api, promo_api, router, web_api  # noqa: F401
 from bot.api.router import _notify_customer_order_status, format_admin_order_notification, routes, setup_cors
@@ -51,7 +52,7 @@ def build_tg_init_data(user_id: int, bot_token: str, first_name: str = "Ali") ->
 
 
 class _FakeQuery:
-    def __init__(self, store: "FakeSupabase", table_name: str):
+    def __init__(self, store: "FakePostgres", table_name: str):
         self.store = store
         self.table_name = table_name
         self._op = "select"
@@ -217,7 +218,7 @@ class _FakeQuery:
         return SimpleNamespace(data=result, count=total_count)
 
 
-class FakeSupabase:
+class FakePostgres:
     def __init__(self):
         self.rpc_calls: list[tuple[str, dict]] = []
         self.tables: dict[str, list[dict]] = {
@@ -363,12 +364,184 @@ class FakeSupabase:
 
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=None))
 
+    def query(self, statement, params=()):
+        text = " ".join(str(statement).lower().split())
+        values = [value.obj if isinstance(value, Jsonb) else value for value in params]
+
+        if "select create_order_atomic(" in text:
+            keys = (
+                "p_order_id", "p_user_id", "p_items", "p_subtotal", "p_delivery_fee",
+                "p_discount", "p_total", "p_delivery_address", "p_location", "p_note",
+                "p_coupon_code", "p_points_used", "p_points_earned", "p_language",
+                "p_payment_method", "p_order_source", "p_customer_name", "p_customer_phone",
+            )
+            result = self.rpc("create_order_atomic", dict(zip(keys, values))).execute().data
+            return [{"result": result}]
+        if "select generate_daily_order_id(" in text:
+            result = self.rpc("generate_daily_order_id", {"p_day_key": values[0]}).execute().data
+            return [{"order_id": result}]
+        if "select cancel_customer_order(" in text:
+            result = self.rpc(
+                "cancel_customer_order",
+                {"p_order_id": values[0], "p_user_id": values[1]},
+            ).execute().data
+            return [{"result": result}]
+        if text.startswith("insert into users"):
+            result = self.table("users").upsert(
+                {"id": values[0], "username": values[1], "full_name": values[2], "last_active": values[3]},
+                on_conflict="id",
+            ).execute()
+            return result.data
+        if text.startswith("update web_auth_nonces"):
+            if "set telegram_user_id = %s" in text:
+                data = {"telegram_user_id": values[0], "status": "bot_started"}
+                query = self.table("web_auth_nonces").update(data).eq("nonce", values[1]).in_("status", values[2]).gt("expires_at", values[3])
+            elif "verified_phone = %s" in text:
+                data = {"status": "verified", "verified_phone": values[0], "verified_at": values[1]}
+                query = self.table("web_auth_nonces").update(data).eq("nonce", values[2]).eq("telegram_user_id", values[3]).eq("status", "bot_started").gt("expires_at", values[4])
+            else:
+                data = {"status": "claimed", "claimed_at": values[0]}
+                query = self.table("web_auth_nonces").update(data).eq("nonce", values[1]).eq("status", "verified").gt("expires_at", values[2])
+            return query.execute().data
+        if text.startswith("update users set phone = %s"):
+            return self.table("users").update({
+                "phone": values[0],
+                "phone_verified_at": values[1],
+            }).eq("id", values[2]).execute().data
+        if "count(*) as count" in text:
+            table = text.split(" from ", 1)[1].split()[0]
+            rows = self.tables.setdefault(table, [])
+            if "where total_orders > 1" in text:
+                rows = [row for row in rows if row.get("total_orders", 0) > 1]
+            elif "where id > 0 and is_blocked = false" in text:
+                rows = [row for row in rows if row.get("id", 0) > 0 and not row.get("is_blocked")]
+            elif "from web_auth_nonces" in text:
+                filters = [("gte", "created_at", values[0])]
+                index = 1
+                if "expected_phone = %s" in text:
+                    filters.append(("eq", "expected_phone", values[index]))
+                    index += 1
+                if "client_ip = %s" in text:
+                    filters.append(("eq", "client_ip", values[index]))
+                query = self.table("web_auth_nonces").select("nonce")
+                for op, col, value in filters:
+                    query = getattr(query, op)(col, value)
+                return [{"count": query.execute().count}]
+            return [{"count": len(rows)}]
+
+        table = None
+        for candidate in (
+            "web_auth_nonces", "system_settings", "coupon_usage", "coupons",
+            "menu_items", "promotional_content", "categories", "payment_transactions",
+            "orders", "admins", "users",
+        ):
+            if f"from {candidate}" in text:
+                table = candidate
+                break
+        if table is None:
+            raise AssertionError(f"Unhandled test SQL: {text}")
+
+        query = self.table(table).select("*")
+        if "where" in text:
+            where = text.split(" where ", 1)[1].split(" order by ", 1)[0].split(" limit ", 1)[0]
+            if table == "menu_items" and "id = any(" in where:
+                query = query.in_("id", values[0])
+                if "is_deleted = false" in where:
+                    query = query.eq("is_deleted", False)
+                if "is_available = true" in where:
+                    query = query.eq("is_available", True)
+            elif table == "users" and "id = %s" in where:
+                query = query.eq("id", values[0])
+            elif table == "orders" and "id = %s" in where:
+                query = query.eq("id", values[0])
+            elif table == "system_settings":
+                query = query.eq("id", values[0])
+            elif table == "web_auth_nonces" and "nonce = %s" in where:
+                query = query.eq("nonce", values[0])
+            elif table == "web_auth_nonces" and "telegram_user_id = %s" in where:
+                query = (
+                    query.eq("telegram_user_id", values[0])
+                    .eq("status", "bot_started")
+                    .gt("expires_at", values[1])
+                    .order("created_at", desc=True)
+                    .limit(1)
+                )
+            elif table == "coupons" and "code = %s" in where:
+                query = query.eq("code", values[0])
+                if "is_active = true" in where:
+                    query = query.eq("is_active", True)
+            elif table == "coupon_usage":
+                query = query.eq("coupon_id", values[0]).eq("user_id", values[1])
+            elif table == "menu_items" and "product_code = %s" in where:
+                query = query.eq("product_code", values[0]).eq("is_deleted", False)
+            elif table == "orders" and "courier_id = %s" in where:
+                query = query.eq("courier_id", values[0]).in_("status", values[1])
+            elif table == "orders" and "created_at >= %s" in where:
+                query = query.gte("created_at", values[0])
+                if "created_at <= %s" in where:
+                    query = query.lte("created_at", values[1])
+            elif table == "users" and "id > 0" in where:
+                query = query.gt("id", 0).eq("is_blocked", False)
+            elif table == "menu_items" and "is_deleted = false" in where:
+                query = query.eq("is_deleted", False)
+                if "is_available = true" in where:
+                    query = query.eq("is_available", True)
+            elif table == "coupons" and "is_active = true" in where:
+                query = query.eq("is_active", True)
+            elif table == "orders" and "status = %s" in where:
+                query = query.eq("status", values[0])
+            elif table == "admins" and "user_id = %s" in where:
+                query = query.eq("user_id", values[0])
+
+        if "order by created_at desc" in text:
+            query = query.order("created_at", desc=True)
+        elif "order by sort_order" in text:
+            query = query.order("sort_order")
+        elif "order by total_ordered desc" in text:
+            query = query.order("total_ordered", desc=True)
+        if "limit %s offset %s" in text:
+            query = query.range(values[-1], values[-1] + values[-2] - 1)
+        elif "limit 1" in text:
+            query = query.limit(1)
+        elif "limit 3" in text:
+            query = query.limit(3)
+
+        rows = query.execute().data or []
+        if "left join users" in text:
+            for row in rows:
+                user = next((u for u in self.tables["users"] if u.get("id") == row.get("user_id")), None)
+                row["users"] = (
+                    {"full_name": user.get("full_name"), "username": user.get("username"), "phone": user.get("phone")}
+                    if user else None
+                )
+        return rows
+
+    async def insert_row(self, table_name: str, data: dict):
+        result = self.table(table_name).insert(data).execute()
+        return result.data[0] if result.data else None
+
+    async def update_rows(self, table_name: str, data: dict, where: dict):
+        query = self.table(table_name).update(data)
+        for column, value in where.items():
+            query = query.eq(column, value)
+        return query.execute().data or []
+
 
 class PhaseB1Tests(AioHTTPTestCase):
     async def get_application(self) -> web.Application:
-        self.fake_db = FakeSupabase()
-        db.client = self.fake_db
-        db._has_order_seq_rpc = True
+        self.fake_db = FakePostgres()
+        self._orig_query = db._query
+        self._orig_insert_row = db._insert_row
+        self._orig_update_rows = db._update_rows
+        self._orig_pool = db._pool
+        async def fake_query(statement, params=()):
+            return self.fake_db.query(statement, params)
+
+        db._query = fake_query
+        db._insert_row = self.fake_db.insert_row
+        db._update_rows = self.fake_db.update_rows
+        db._pool = self.fake_db
+        db._has_order_seq_function = True
         db.invalidate_menu_cache()
         db.invalidate_promo_cache()
         db.invalidate_settings_cache()
@@ -418,6 +591,10 @@ class PhaseB1Tests(AioHTTPTestCase):
     async def tearDownAsync(self) -> None:
         for k, v in self._orig_cfg.items():
             setattr(config, k, v)
+        db._query = self._orig_query
+        db._insert_row = self._orig_insert_row
+        db._update_rows = self._orig_update_rows
+        db._pool = self._orig_pool
         await super().tearDownAsync()
 
     async def _complete_web_auth(self, phone: str = "+998901234567", tg_user_id: int = 777001) -> tuple[str, dict]:
@@ -760,14 +937,14 @@ class PhaseB1Tests(AioHTTPTestCase):
         active_ids = await db.get_all_active_user_ids()
         self.assertEqual(active_ids, [777001, 777002])
 
-    async def test_regression_miniapp_initdata_15arg_rpc_admin_and_legacy_410(self):
+    async def test_regression_miniapp_initdata_postgres_order_admin_and_legacy_410(self):
         init_data = build_tg_init_data(777001, config.BOT_TOKEN)
         prof = await self.client.get("/api/user/profile", headers={"X-TG-Init-Data": init_data})
         self.assertEqual(prof.status, 200)
         prof_data = await prof.json()
         self.assertEqual(prof_data["loyalty_points"], 1000)
 
-        # Mini App order still calls create_order_atomic with exact 15 legacy args & MINI_APP_URL return_url
+        # Mini App order calls the PostgreSQL function with the current 18-argument signature.
         tg_order = await self.client.post(
             "/api/orders",
             headers={"X-TG-Init-Data": init_data, "Idempotency-Key": "tg-idem-1"},
@@ -787,8 +964,8 @@ class PhaseB1Tests(AioHTTPTestCase):
 
         create_calls = [args for fn, args in self.fake_db.rpc_calls if fn == "create_order_atomic"]
         self.assertEqual(len(create_calls), 1)
-        self.assertEqual(len(create_calls[0]), 15)
-        self.assertNotIn("p_order_source", create_calls[0])
+        self.assertEqual(len(create_calls[0]), 18)
+        self.assertEqual(create_calls[0]["p_order_source"], "telegram")
 
         # Legacy receipt route stays 410 Gone
         legacy = await self.client.post("/api/order/261201-001/payment-receipt")
