@@ -56,7 +56,7 @@ async def on_startup(bot: Bot) -> None:
         logger.info("Local mode: Telegram webhook was left unchanged.")
         return
 
-    webhook_url = f"{config.WEBHOOK_URL}/webhook/{config.WEBHOOK_SECRET}"
+    webhook_url = f"{config.WEBHOOK_URL}/webhook{config.WEBHOOK_SECRET}"
     await bot.delete_webhook(drop_pending_updates=True)
     await bot.set_webhook(
         url=webhook_url,
