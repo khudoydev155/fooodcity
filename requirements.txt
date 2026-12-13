@@ -1,5 +1,6 @@
 aiogram==3.10.0
 supabase==2.5.0
+psycopg[binary,pool]>=3.2,<4
 aiohttp==3.9.5
 python-dotenv==1.0.1
 pydantic==2.8.2

@@ -1,6 +1,5 @@
 node_modules
 .next
-dev-mock
 tests
 .env
 .env.*

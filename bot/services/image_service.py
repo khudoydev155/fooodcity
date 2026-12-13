@@ -92,15 +92,14 @@ class ImageService:
             raise ImageServiceError(f"Menu item not found for product code: {product_code}")
         menu_item_id = menu_item["id"]
 
-        existing = await db._run_sync(
-            db.client.table("menu_item_images")
-            .select("id", "image_hash")
-            .eq("menu_item_id", menu_item_id)
-            .eq("is_active", True)
-            .eq("is_deleted", False)
-            .execute,
+        existing = await db._query(
+            """
+            SELECT id, image_hash FROM menu_item_images
+            WHERE menu_item_id = %s AND is_active = TRUE AND is_deleted = FALSE
+            """,
+            (menu_item_id,),
         )
-        for rec in (existing.data or []):
+        for rec in existing:
             if rec.get("image_hash") == processed.raw_hash and menu_item.get("image_url"):
                 logger.info("image_service.duplicate_detected product_code=%s image_id=%s", product_code, rec["id"])
                 return ImageUploadResult(
@@ -128,11 +127,10 @@ class ImageService:
         except (DeleteError, StorageError) as exc:
             logger.error("image_service.archive_failed product_code=%s error=%s", product_code, exc)
             for prev in archived_rows:
-                await db._run_sync(
-                    db.client.table("menu_item_images")
-                    .update({"is_active": True, "is_archived": False, "archived_at": None})
-                    .eq("id", prev["id"])
-                    .execute
+                await db._update_rows(
+                    "menu_item_images",
+                    {"is_active": True, "is_archived": False, "archived_at": None},
+                    {"id": prev["id"]},
                 )
             raise ImageServiceError("archive failure – aborted before upload") from exc
 
@@ -147,11 +145,10 @@ class ImageService:
             logger.error("image_service.upload_failed product_code=%s error=%s", product_code, exc)
             await delete_file(main_key)
             for prev in archived_rows:
-                await db._run_sync(
-                    db.client.table("menu_item_images")
-                    .update({"is_active": True, "is_archived": False, "archived_at": None})
-                    .eq("id", prev["id"])
-                    .execute
+                await db._update_rows(
+                    "menu_item_images",
+                    {"is_active": True, "is_archived": False, "archived_at": None},
+                    {"id": prev["id"]},
                 )
             raise ImageServiceError(str(exc)) from exc
 
@@ -189,11 +186,10 @@ class ImageService:
                 return_exceptions=True,
             )
             for prev in archived_rows:
-                await db._run_sync(
-                    db.client.table("menu_item_images")
-                    .update({"is_active": True, "is_archived": False, "archived_at": None})
-                    .eq("id", prev["id"])
-                    .execute
+                await db._update_rows(
+                    "menu_item_images",
+                    {"is_active": True, "is_archived": False, "archived_at": None},
+                    {"id": prev["id"]},
                 )
             raise ImageServiceError("DB insert failed – uploads rolled back") from exc
 
@@ -204,8 +200,9 @@ class ImageService:
                 raise ImageServiceError("Failed to update menu_items URLs")
         except Exception as exc:
             logger.error("image_service.menu_item_update_failed_rollback product_code=%s error=%s", product_code, exc)
-            await db._run_sync(
-                db.client.table("menu_item_images").delete().eq("id", image_id).execute,
+            await db._query(
+                "DELETE FROM menu_item_images WHERE id = %s",
+                (image_id,),
             )
             await asyncio.gather(
                 delete_file(main_key),
@@ -213,11 +210,10 @@ class ImageService:
                 return_exceptions=True,
             )
             for prev in archived_rows:
-                await db._run_sync(
-                    db.client.table("menu_item_images")
-                    .update({"is_active": True, "is_archived": False, "archived_at": None})
-                    .eq("id", prev["id"])
-                    .execute
+                await db._update_rows(
+                    "menu_item_images",
+                    {"is_active": True, "is_archived": False, "archived_at": None},
+                    {"id": prev["id"]},
                 )
             raise ImageServiceError("menu_items update failed – all changes rolled back") from exc
 

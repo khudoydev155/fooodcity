@@ -17,7 +17,7 @@ import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
 import { useCart } from '@/context/CartContext';
-import { resolveMediaUrl, type PublicConfig } from '@/lib/api';
+import { getMenuImage, type PublicConfig } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import { formatPrice, getLocalizedField, getMessages, type Locale } from '@/lib/i18n';
 
@@ -66,6 +66,7 @@ export function CartPageView({
     availableCount,
     subtotal,
     syncing,
+    syncError,
     syncReport,
     setQuantity,
     removeItem,
@@ -126,6 +127,15 @@ export function CartPageView({
             <span>{t.cart.syncChecking}</span>
           </div>
         ) : null}
+        {syncError ? (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-bold text-[var(--text)]"
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+            <span>{t.cart.syncError}</span>
+          </div>
+        ) : null}
 
         {syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0) ? (
           <div
@@ -181,7 +191,7 @@ export function CartPageView({
         <ul className="fc-stagger space-y-3">
           {items.map((entry) => {
             const name = getLocalizedField(entry as unknown as Record<string, unknown>, 'name', locale);
-            const mediaSrc = resolveMediaUrl(entry.image_url);
+            const image = getMenuImage(entry);
             const unavailable = !entry.is_available;
 
             return (
@@ -192,19 +202,13 @@ export function CartPageView({
                 }`}
               >
                 <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl bg-[var(--chip-bg)] sm:h-22 sm:w-22">
-                  {mediaSrc ? (
-                    <Image
-                      src={mediaSrc}
-                      alt={name}
-                      fill
-                      sizes="88px"
-                      className="object-cover"
-                    />
-                  ) : (
-                    <div className="dish-fallback-surface flex h-full w-full items-center justify-center text-3xl">
-                      <span aria-hidden="true">{entry.emoji || '🍽️'}</span>
-                    </div>
-                  )}
+                  <Image
+                    src={image.src}
+                    alt={image.isPlaceholder ? '' : name}
+                    fill
+                    sizes="88px"
+                    className="object-cover"
+                  />
                 </div>
 
                 <div className="min-w-0 flex-1 space-y-1.5">

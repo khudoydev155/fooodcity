@@ -1,32 +1,15 @@
 # Food City Public Web Ordering App (`web/`)
 
-Next.js (App Router) storefront for Food City end customers (`/[locale]`, `/[locale]/menu`, `/[locale]/cart`, `/[locale]/checkout`, `/[locale]/orders/[id]`).
+Next.js (App Router) storefront for Food City end customers (`/[locale]`, `/[locale]/menu`, `/[locale]/promos`, `/[locale]/branches`, `/[locale]/about`, `/[locale]/contacts`, `/[locale]/cart`, `/[locale]/checkout`, `/[locale]/orders/[id]`).
 
 ---
 
-## Option A: Local Visual Preview With Dev Mock (`npm run dev:mock`)
+## Run Against the Real Backend
 
-Starts an isolated, in-memory **development-only mock API** (`http://127.0.0.1:8010`) paired with `next dev` (`http://localhost:3000`). Zero real Supabase, Telegram, or Click/Payme credentials are used; contacts and promo codes (`DEMO10`) are dummy placeholders.
-
-```bash
-cd web
-npm install
-npm run dev:mock
-```
-
-Open:
-- UZ (default): http://localhost:3000/uz
-- RU: http://localhost:3000/ru
-- EN: http://localhost:3000/en
-- Menu: http://localhost:3000/uz/menu
-- Cart: http://localhost:3000/uz/cart
-- Checkout: http://localhost:3000/uz/checkout
-
-Press `Ctrl+C` (or `kill` the `start-dev-mock.mjs` process) to stop both `dev-mock/server.mjs` and `next dev`.
-
----
-
-## Option B: Run Against Staging Supabase & Test Telegram Bot
+The storefront has no mock API. Menu, categories, promotions, prices, quotes, orders,
+payment links, and order status come from the existing Python backend. Configure a staging
+backend before running the web app; API failures are surfaced instead of being replaced
+with offline/demo data.
 
 > **Important Database Prerequisite:** Before running against a staging database, apply migrations in order on your **staging** Supabase project (never production):
 > 1. `supabase/migrations/009_security_and_performance.sql` (defines `generate_daily_order_id`, RLS policies, and hardened 15-arg `create_order_atomic`)
@@ -80,6 +63,8 @@ DELIVERY_FEE=15000
 PUBLIC_OPENING_HOURS=09:00-23:00
 PUBLIC_PHONES=["+998 90 000 00 00"]
 PUBLIC_TELEGRAM_BOT_HANDLE=@<staging_bot_username_without_at>
+# Set to a valid JSON array of actual public branch records; no placeholder branch is generated.
+PUBLIC_BRANCHES_JSON=
 ```
 
 Start the staging Python backend (listens on port `8000`):
@@ -103,7 +88,7 @@ Set inside `web/.env.local`:
 ```dotenv
 NEXT_PUBLIC_SITE_URL=http://localhost:3000
 BACKEND_INTERNAL_URL=http://127.0.0.1:8000
-NEXT_PUBLIC_API_BASE=http://127.0.0.1:8000
+NEXT_PUBLIC_API_BASE=
 ```
 
 Start the Next.js frontend:
@@ -117,9 +102,35 @@ Or run the production server locally after building against the running staging 
 
 ```bash
 cd web
-BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run build
-BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run start
+BACKEND_INTERNAL_URL=http://127.0.0.1:8000 NEXT_PUBLIC_SITE_URL=http://localhost:3000 npm run build
+BACKEND_INTERNAL_URL=http://127.0.0.1:8000 NEXT_PUBLIC_SITE_URL=http://localhost:3000 npm run start
 ```
+
+---
+
+## Design Tokens & API-Driven Themes
+
+- Global design tokens live in `src/app/globals.css` under `:root` (brand palette, surfaces, type
+  scale, spacing, radius, motion and floating shadow). Shared UI styles and responsive layouts are
+  in the same file; components should use these variables instead of adding one-off colors.
+- Menu items, categories, prices, and promotions are loaded from `/api/menu`,
+  `/api/menu/categories`, and `/api/promotions`. Do not add product or category data to the
+  web app.
+- The backend currently exposes no modifier API or modifier-pricing contract. The website
+  does not simulate modifiers; modifier parity must wait for a shared backend/Telegram contract.
+- Product cards expose the API identifiers as `data-category-id` and `data-product-id`. To add a
+  category visual treatment, target the category's stable ID in `globals.css`, for example:
+
+  ```css
+  .brand-card-interactive[data-category-id="replace-with-api-id"] {
+    background-color: var(--surface-tint);
+  }
+  ```
+
+  To target one product, use `data-product-id` in the same way. Keep custom treatments restrained
+  and driven by the shared variables; never use localized display names as selectors.
+- API product images are preferred. Local WebP food imagery is used only when the API omits
+  an image; product names, prices, availability, and categories are never inferred from it.
 
 ---
 
@@ -129,9 +140,13 @@ BACKEND_INTERNAL_URL=http://127.0.0.1:8000 npm run start
 cd web
 npm run lint
 npm run typecheck
-npm test      # Vitest unit & mocked checkout flow tests
-npm run build # Next.js production build (dev-mock/ is excluded)
+npm test      # Vitest unit and checkout API-boundary tests
+BACKEND_INTERNAL_URL=http://127.0.0.1:8000 NEXT_PUBLIC_SITE_URL=http://localhost:3000 npm run build
 ```
+
+`BACKEND_INTERNAL_URL` and `NEXT_PUBLIC_SITE_URL` are mandatory for production builds and
+runtime. `NEXT_PUBLIC_API_BASE` should remain empty when `/api` is proxied by Next.js. The
+backend must be reachable during the build because public pages render against live API data.
 
 ## Session Security Notes
 

@@ -56,7 +56,7 @@ async def on_startup(bot: Bot) -> None:
         logger.info("Local mode: Telegram webhook was left unchanged.")
         return
 
-    webhook_url = f"{config.WEBHOOK_URL}/webhook/{config.WEBHOOK_SECRET}"
+    webhook_url = f"{config.WEBHOOK_URL}/webhook{config.WEBHOOK_SECRET}"
     await bot.delete_webhook(drop_pending_updates=True)
     await bot.set_webhook(
         url=webhook_url,
@@ -73,13 +73,10 @@ async def on_shutdown(bot: Bot):
 
 
 async def health(request):
-    if db.client is None:
+    if not db.is_configured:
         return web.json_response({"status": "error", "detail": "database not configured"}, status=503)
     try:
-        await asyncio.wait_for(
-            db._run_sync(lambda: db.client.table("categories").select("id").limit(1).execute()),
-            timeout=5,
-        )
+        await asyncio.wait_for(db._query("SELECT id FROM categories LIMIT 1"), timeout=5)
     except Exception as e:
         logger.error(f"health check: database unreachable: {e}")
         return web.json_response({"status": "error", "detail": "database unreachable"}, status=503)

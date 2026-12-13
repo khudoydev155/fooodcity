@@ -1,5 +1,6 @@
 import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
+import { BurgerMark } from '@/components/BurgerMark';
 import { MenuCatalogView } from '@/components/MenuCatalogView';
 import { fetchMenuCatalog, fetchPublicConfig } from '@/lib/api';
 import { getMessages, isLocale, type Locale } from '@/lib/i18n';
@@ -40,11 +41,16 @@ export default async function MenuPage({
   const catalog = await fetchMenuCatalog();
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">
-      <div className="fc-animate-fade-up">
-        <h1 className="text-3xl font-black tracking-tight text-[var(--text)]">{t.menu.title}</h1>
-        <p className="mt-1 text-sm text-[var(--text2)]">{t.menu.subtitle}</p>
-      </div>
+    <div className="page-gutter space-y-6 py-6 sm:py-10">
+      <header className="menu-page-intro fc-animate-fade-up">
+        <div className="menu-page-intro-copy">
+          <h1 className="m-0 text-[clamp(48px,7vw,84px)] font-black leading-[0.92] tracking-[-0.04em] text-[var(--card-bg)]">
+            {t.menu.title}
+          </h1>
+          <p className="mt-4 text-lg">{t.menu.subtitle}</p>
+        </div>
+        <BurgerMark className="menu-page-mark" />
+      </header>
 
       <Suspense
         fallback={

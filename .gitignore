@@ -26,3 +26,8 @@ node_modules
 miniapp-react/dist/
 web/.next/
 *.tsbuildinfo
+
+# Kubernetes credentials must stay local.
+k8s/*secret*.yaml
+k8s/*secret*.yml
+k8s/secrets/

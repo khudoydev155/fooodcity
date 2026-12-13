@@ -101,14 +101,9 @@ async def adm_stats(call: CallbackQuery, **kwargs):
 
     stats_data, total_orders_res, top_items = await asyncio.gather(
         db.get_admin_stats(),
-        db._run_sync(lambda: db.client.table("orders").select("id", count="exact").limit(1).execute()),
-        db._run_sync(
-            lambda: db.client.table("menu_items")
-            .select("name_uz, total_ordered")
-            .eq("is_deleted", False)
-            .order("total_ordered", desc=True)
-            .limit(3)
-            .execute()
+        db._query("SELECT COUNT(*) AS count FROM orders"),
+        db._query(
+            "SELECT name_uz, total_ordered FROM menu_items WHERE is_deleted = FALSE ORDER BY total_ordered DESC LIMIT 3"
         ),
     )
 
@@ -116,9 +111,9 @@ async def adm_stats(call: CallbackQuery, **kwargs):
     top_text = (
         "\n".join(
             f"{i + 1}. {escape(str(item['name_uz']))} — {item.get('total_ordered') or 0} marta"
-            for i, item in enumerate(top_items.data or [])
+            for i, item in enumerate(top_items)
         )
-        if top_items.data
+        if top_items
         else "Ma'lumot yo'q"
     )
 
@@ -129,7 +124,7 @@ async def adm_stats(call: CallbackQuery, **kwargs):
         f"• Tasdiqlangan tushum: {today.get('revenue', 0):,} so'm\n\n"
         f"📈 <b>Jami:</b>\n"
         f"• Foydalanuvchilar: {stats_data.get('total_users', 0)} ta\n"
-        f"• Barcha buyurtmalar: {total_orders_res.count or 0} ta\n\n"
+        f"• Barcha buyurtmalar: {total_orders_res[0]['count'] if total_orders_res else 0} ta\n\n"
         f"🏆 <b>Top mahsulotlar:</b>\n{top_text}"
     )
 
@@ -158,13 +153,15 @@ async def adm_orders(call: CallbackQuery, **kwargs):
         "cancelled": "❌ Bekor qilingan",
     }
 
-    orders = await db._run_sync(
-        lambda: db.client.table("orders")
-        .select("*, users!orders_user_id_fkey(full_name, username)")
-        .eq("status", status)
-        .order("created_at", desc=True)
-        .limit(10)
-        .execute()
+    orders = await db._query(
+        """
+        SELECT o.*, jsonb_build_object('full_name', u.full_name, 'username', u.username) AS users
+        FROM orders AS o
+        LEFT JOIN users AS u ON u.id = o.user_id
+        WHERE o.status = %s
+        ORDER BY o.created_at DESC LIMIT 10
+        """,
+        (status,),
     )
 
     filter_buttons = [
@@ -180,7 +177,7 @@ async def adm_orders(call: CallbackQuery, **kwargs):
     ]
 
     order_buttons = []
-    for order in (orders.data or []):
+    for order in orders:
         name = (order.get("users") or {}).get("full_name", "Noma'lum")
         clean_id = _parse_cb_order_id(order["id"])
         order_buttons.append([
@@ -384,17 +381,16 @@ async def adm_menu_list(call: CallbackQuery, **kwargs):
         page = max(0, int(call.data.replace("adm_menu_list_", "")))
     except ValueError:
         page = 0
-    items = await db._run_sync(
-        lambda: db.client.table("menu_items")
-        .select("*")
-        .eq("is_deleted", False)
-        .order("sort_order")
-        .range(page * 8, (page + 1) * 8 - 1)
-        .execute()
+    items = await db._query(
+        """
+        SELECT * FROM menu_items WHERE is_deleted = FALSE
+        ORDER BY sort_order LIMIT 8 OFFSET %s
+        """,
+        (page * 8,),
     )
 
     buttons = []
-    for i in (items.data or []):
+    for i in items:
         buttons.append([
             InlineKeyboardButton(
                 text=f"{i.get('emoji', '🍽')} {i['name_uz']} — {i['price']:,} so'm"[:60],
@@ -405,7 +401,7 @@ async def adm_menu_list(call: CallbackQuery, **kwargs):
     nav = []
     if page > 0:
         nav.append(InlineKeyboardButton(text="◀️", callback_data=f"adm_menu_list_{page - 1}"))
-    if len(items.data or []) == 8:
+    if len(items) == 8:
         nav.append(InlineKeyboardButton(text="▶️", callback_data=f"adm_menu_list_{page + 1}"))
     if nav:
         buttons.append(nav)
@@ -571,7 +567,7 @@ async def adm_users(call: CallbackQuery, **kwargs):
     await call.answer()
     users, total = await asyncio.gather(
         db.get_all_users(limit=10),
-        db._run_sync(lambda: db.client.table("users").select("id", count="exact").limit(1).execute()),
+        db._query("SELECT COUNT(*) AS count FROM users"),
     )
     btns = []
     for u in users:
@@ -581,7 +577,7 @@ async def adm_users(call: CallbackQuery, **kwargs):
 
     btns.append([InlineKeyboardButton(text="🔙 Orqaga", callback_data="adm_main")])
     await call.message.edit_text(
-        f"👥 Foydalanuvchilar (jami: {total.count or 0})",
+        f"👥 Foydalanuvchilar (jami: {total[0]['count'] if total else 0})",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=btns),
     )
 
@@ -689,9 +685,9 @@ async def adm_coupons(call: CallbackQuery, **kwargs):
         await call.answer("Ruxsat yo'q", show_alert=True)
         return
     await call.answer()
-    c = await db._run_sync(lambda: db.client.table("coupons").select("*").eq("is_active", True).execute())
+    c = await db._query("SELECT * FROM coupons WHERE is_active = TRUE")
     coupon_lines = []
-    for x in (c.data or []):
+    for x in c:
         unit = "%" if x["discount_type"] == "percent" else " sum"
         coupon_lines.append(f"• {escape(str(x['code']))} ({x['discount_value']}{unit})")
 

@@ -217,13 +217,25 @@ async def _read_json_dict(request: web.Request) -> dict | None:
 
 @routes.get("/api/menu")
 async def get_public_menu(request: web.Request):
-    items = await db.get_public_menu()
+    if not db.is_configured:
+        raise web.HTTPServiceUnavailable(text="Menu database is not configured")
+    try:
+        items = await db.get_public_menu()
+    except Exception as exc:
+        logger.exception("Public menu lookup failed")
+        raise web.HTTPServiceUnavailable(text="Menu data is temporarily unavailable") from exc
     return web.json_response(items, headers={"Cache-Control": "public, max-age=30"})
 
 
 @routes.get("/api/menu/categories")
 async def get_categories(request: web.Request):
-    cats = await db.get_categories(active_only=True)
+    if not db.is_configured:
+        raise web.HTTPServiceUnavailable(text="Menu database is not configured")
+    try:
+        cats = await db.get_categories(active_only=True)
+    except Exception as exc:
+        logger.exception("Public menu category lookup failed")
+        raise web.HTTPServiceUnavailable(text="Menu categories are temporarily unavailable") from exc
     return web.json_response(cats, headers={"Cache-Control": "public, max-age=60"})
 
 
@@ -260,13 +272,11 @@ async def cancel_user_order(request: web.Request):
         return web.json_response({"error": "Order ID is required"}, status=400)
 
     try:
-        result = await db._run_sync(
-            lambda: db.client.rpc(
-                "cancel_customer_order",
-                {"p_order_id": order_id, "p_user_id": user_id},
-            ).execute()
+        result = await db._query(
+            "SELECT cancel_customer_order(%s, %s) AS result",
+            (order_id, user_id),
         )
-        outcome = result.data if isinstance(result.data, dict) else {}
+        outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
         if outcome.get("success"):
             return web.json_response(outcome)
         if outcome.get("error") == "not_found":
@@ -292,14 +302,12 @@ async def get_user_profile(request: web.Request):
     if not user_id:
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        result = await db._run_sync(
-            lambda: db.client.table("users")
-            .select("loyalty_points, total_orders, total_spent, phone, phone_verified_at")
-            .eq("id", user_id)
-            .execute()
+        result = await db._query(
+            "SELECT loyalty_points, total_orders, total_spent, phone, phone_verified_at FROM users WHERE id = %s",
+            (user_id,),
         )
-        if result.data:
-            profile = result.data[0]
+        if result:
+            profile = result[0]
             return web.json_response({
                 "loyalty_points": profile.get("loyalty_points", 0),
                 "total_orders": profile.get("total_orders", 0),
@@ -381,17 +389,14 @@ async def validate_coupon_for_order(coupon_code, user_id, subtotal):
         return 0, None
 
     try:
-        coupon = await db._run_sync(
-            db.client.table("coupons")
-            .select("*")
-            .eq("code", str(coupon_code).strip().upper())
-            .eq("is_active", True)
-            .execute
+        coupon = await db._query(
+            "SELECT * FROM coupons WHERE code = %s AND is_active = TRUE",
+            (str(coupon_code).strip().upper(),),
         )
-        if not coupon.data:
+        if not coupon:
             return 0, "Kupon topilmadi"
 
-        c = coupon.data[0]
+        c = coupon[0]
 
         if c.get("valid_until"):
             expiry = datetime.fromisoformat(c["valid_until"].replace("Z", "+00:00"))
@@ -406,14 +411,11 @@ async def validate_coupon_for_order(coupon_code, user_id, subtotal):
 
         if user_id is not None:
             try:
-                used = await db._run_sync(
-                    db.client.table("coupon_usage")
-                    .select("id")
-                    .eq("coupon_id", c["id"])
-                    .eq("user_id", user_id)
-                    .execute
+                used = await db._query(
+                    "SELECT id FROM coupon_usage WHERE coupon_id = %s AND user_id = %s",
+                    (c["id"], user_id),
                 )
-                if used.data:
+                if used:
                     return 0, "Siz bu kuponni allaqachon ishlatgansiz"
             except Exception as e:
                 logger.warning(f"coupon_usage check failed for coupon={coupon_code!r}: {e}")
@@ -450,13 +452,11 @@ async def validate_coupon_api(request: web.Request):
         if error:
             return web.json_response({"valid": False, "error": error})
 
-        coupon = await db._run_sync(
-            db.client.table("coupons")
-            .select("discount_type, discount_value")
-            .eq("code", str(coupon_code).strip().upper())
-            .execute
+        coupon = await db._query(
+            "SELECT discount_type, discount_value FROM coupons WHERE code = %s",
+            (str(coupon_code).strip().upper(),),
         )
-        c_data = coupon.data[0] if coupon.data else {}
+        c_data = coupon[0] if coupon else {}
 
         return web.json_response({
             "valid": True,

@@ -26,7 +26,6 @@ import { Input, Textarea } from './ui/input';
 import { Switch } from './ui/switch';
 import { useCart } from '@/context/CartContext';
 import {
-  fetchClientPaymentMethods,
   sanitizeExternalHref,
   type PaymentMethodsStatus,
   type PublicConfig,
@@ -115,7 +114,7 @@ export function CheckoutPageView({
     INITIAL_SUBMISSION_STATE,
   );
 
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodsStatus>(initialPaymentMethods);
+  const paymentMethods = initialPaymentMethods;
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
     defaultPaymentMethod(initialPaymentMethods),
   );
@@ -150,10 +149,7 @@ export function CheckoutPageView({
     let active = true;
     const init = async () => {
       try {
-        const [meRes, methods] = await Promise.all([
-          fetch('/api/session/me', { cache: 'no-store' }),
-          fetchClientPaymentMethods(),
-        ]);
+        const meRes = await fetch('/api/session/me', { cache: 'no-store' });
         if (!active) return;
         if (meRes.ok) {
           const meJson = (await meRes.json()) as {
@@ -168,12 +164,8 @@ export function CheckoutPageView({
             setCustomerName((prev) => prev || meJson.user?.full_name || '');
           }
         }
-        if (methods) {
-          setPaymentMethods(methods);
-          setPaymentMethod((prev) => (methods[prev] ? prev : defaultPaymentMethod(methods)));
-        }
       } catch {
-        // Keep initial state cleanly
+        // Session loading is optional; the server quote and order APIs remain authoritative.
       }
     };
     void init();

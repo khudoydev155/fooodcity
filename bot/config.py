@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     # ── Core ──────────────────────────────────────────────────
     BOT_TOKEN: str = ""
     BOT_USERNAME: str = ""
+    DATABASE_URL: str = ""
     SUPABASE_URL: str = ""
     SUPABASE_SERVICE_KEY: str = ""
     SUPABASE_ANON_KEY: str = ""
@@ -42,8 +43,8 @@ class Settings(BaseSettings):
     # ── Single Public Site Config Source (Project Facts) ───────
     PUBLIC_SITE_NAME: str = "FOOOD CITY"
     PUBLIC_DELIVERY_MODE: str = "fixed"
-    PUBLIC_OPENING_HOURS: str = "09:00-01:00"
-    PUBLIC_PHONES: List[str] = ["+998 94 671-90-09", "+998 95 672-90-09"]
+    PUBLIC_OPENING_HOURS: str = ""
+    PUBLIC_PHONES: List[str] = []
     PUBLIC_INSTAGRAM_HANDLE: str = "@fooodcity_official"
     PUBLIC_INSTAGRAM_URL: str = "https://www.instagram.com/fooodcity_official/"
     PUBLIC_TELEGRAM_BOT_HANDLE: str = "@foood_city_official_bot"
@@ -105,37 +106,17 @@ class Settings(BaseSettings):
 config = Settings()
 
 
-DEFAULT_PUBLIC_BRANCHES: List[Dict[str, Any]] = [
-    {
-        "id": "flagship",
-        "name_uz": "Food City (Asosiy filial)",
-        "name_ru": "Food City (Основной филиал)",
-        "name_en": "Food City (Flagship Branch)",
-        "address_uz": "Toshkent shahri (manzilni aniqlashtiring)",
-        "address_ru": "г. Ташкент (уточните адрес)",
-        "address_en": "Tashkent (update exact branch address)",
-        "hours": "09:00-01:00",
-        "pickup_available": True,
-        "delivery_available": True,
-    }
-]
-
-
 def get_public_branches(cfg: "Settings" = config) -> List[Dict[str, Any]]:
     raw = (cfg.PUBLIC_BRANCHES_JSON or "").strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, list) and parsed:
-                return parsed
-        except Exception:
-            pass
-    branches = []
-    for branch in DEFAULT_PUBLIC_BRANCHES:
-        item = dict(branch)
-        item["hours"] = cfg.PUBLIC_OPENING_HOURS or item.get("hours", "09:00-01:00")
-        branches.append(item)
-    return branches
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PUBLIC_BRANCHES_JSON must contain a valid JSON array") from exc
+    if not isinstance(parsed, list) or not all(isinstance(branch, dict) for branch in parsed):
+        raise ValueError("PUBLIC_BRANCHES_JSON must contain an array of branch objects")
+    return parsed
 
 
 def get_public_site_facts(cfg: "Settings" = config) -> Dict[str, Any]:
@@ -174,9 +155,8 @@ def validate_startup_config(cfg: "Settings") -> None:
     Bot ishga tushishidan OLDIN kritik sozlamalarni tekshiradi.
 
     MUHIM: bu funksiya bo'lmasa, noto'g'ri/bo'sh konfiguratsiya bilan ham
-    process "muvaffaqiyatli" ishga tushadi — masalan SUPABASE_URL bo'sh
-    bo'lsa, ``DatabaseManager`` buni faqat log'ga yozib, ``db.client = None``
-    holatida davom etadi. Natijada Railway health-check "OK" ko'rsatadi,
+    process "muvaffaqiyatli" ishga tushadi — masalan DATABASE_URL bo'sh
+    bo'lsa, ``DatabaseManager`` DB pool'siz holatda davom etadi. Natijada health-check "OK" ko'rsatadi,
     lekin HAR BIR so'rov aslida ishlamaydi — muammo faqat foydalanuvchi
     shikoyat qilgandan keyin bilinadi. Fail-fast (darhol to'xtash) bunday
     "yarim ishlaydigan" holatning oldini oladi.
@@ -185,10 +165,8 @@ def validate_startup_config(cfg: "Settings") -> None:
 
     if not cfg.BOT_TOKEN:
         errors.append("BOT_TOKEN bo'sh — .env faylida BOT_TOKEN ni to'ldiring")
-    if not cfg.SUPABASE_URL:
-        errors.append("SUPABASE_URL bo'sh — .env (yoki PROJECT_URL) orqali to'ldiring")
-    if not cfg.SUPABASE_SERVICE_KEY:
-        errors.append("SUPABASE_SERVICE_KEY bo'sh — .env (yoki SERVICE_ROLE) orqali to'ldiring")
+    if not cfg.DATABASE_URL:
+        errors.append("DATABASE_URL bo'sh — PostgreSQL ulanish manzilini .env orqali to'ldiring")
     if not cfg.WEBHOOK_URL and not (cfg.LOCAL_API_ONLY or cfg.LOCAL_POLLING):
         errors.append("WEBHOOK_URL bo'sh — Telegram webhook o'rnatib bo'lmaydi")
 

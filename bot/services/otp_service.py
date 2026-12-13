@@ -178,8 +178,8 @@ class TelegramBotOtpProvider(OtpProvider):
         if client_ip and not _QUOTA_TRACKER.is_allowed(f"ip_day:{client_ip}", daily_ip_max, 86400):
             return "Kunlik so'rovlar limiti tugadi. Ertaga qayta urinib ko'ring."
 
-        # 2. Durable DB checks when Supabase client is active
-        if db.client is not None:
+        # 2. Durable DB checks when PostgreSQL is configured
+        if db.is_configured:
             now_utc = datetime.now(timezone.utc)
             short_since = (now_utc - timedelta(seconds=short_win)).isoformat()
             day_since = (now_utc - timedelta(hours=24)).isoformat()

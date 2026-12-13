@@ -1,25 +1,27 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { Nunito, Rubik } from 'next/font/google';
+import { Nunito, Oswald } from 'next/font/google';
 import { notFound } from 'next/navigation';
 import '../globals.css';
 import { Footer } from '@/components/Footer';
 import { Header } from '@/components/Header';
+import { MobileCartBar } from '@/components/MobileCartBar';
+import { PageTransition } from '@/components/PageTransition';
 import { CartProvider } from '@/context/CartContext';
 import { fetchPublicConfig, getSiteUrl } from '@/lib/api';
 import { getMessages, isLocale, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates, buildRestaurantJsonLd } from '@/lib/seo';
 
 const nunito = Nunito({
-  subsets: ['latin', 'cyrillic'],
+  subsets: ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext'],
   weight: ['400', '600', '700', '800', '900'],
   variable: '--font-nunito',
   display: 'swap',
 });
 
-const rubik = Rubik({
-  subsets: ['latin', 'cyrillic'],
-  weight: ['600', '700', '800', '900'],
+const oswald = Oswald({
+  subsets: ['latin', 'latin-ext', 'cyrillic', 'cyrillic-ext'],
+  weight: ['600', '700'],
   variable: '--font-display',
   display: 'swap',
 });
@@ -90,7 +92,7 @@ export default async function LocaleLayout({
       lang={locale}
       data-theme="light"
       data-scroll-behavior="smooth"
-      className={`${nunito.variable} ${rubik.variable}`}
+      className={`${nunito.variable} ${oswald.variable}`}
       suppressHydrationWarning
     >
       <head>
@@ -99,10 +101,11 @@ export default async function LocaleLayout({
       <body className="flex min-h-dvh flex-col">
         <CartProvider>
           <Header locale={locale} siteName={config.site_name} />
-          <main id="main-content" className="flex-1">
-            {children}
+          <main id="main-content" className="flex-1 pb-20 md:pb-0">
+            <PageTransition>{children}</PageTransition>
           </main>
           <Footer locale={locale} config={config} />
+          <MobileCartBar locale={locale} />
         </CartProvider>
 
         <script

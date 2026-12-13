@@ -147,7 +147,7 @@ async def get_public_config_api(request: web.Request):
     click_enabled = False
     payme_enabled = False
 
-    if db.client is not None:
+    if db.is_configured:
         try:
             sys_settings, cp_settings = await asyncio.gather(
                 db.get_system_settings(),
@@ -619,13 +619,11 @@ async def web_order_cancel_api(request: web.Request):
         return web.json_response({"error": "Buyurtma egasi topilmadi"}, status=400, headers=_no_index_headers())
 
     try:
-        result = await db._run_sync(
-            lambda: db.client.rpc(
-                "cancel_customer_order",
-                {"p_order_id": order_id, "p_user_id": int(owner_user_id)},
-            ).execute()
+        result = await db._query(
+            "SELECT cancel_customer_order(%s, %s) AS result",
+            (order_id, int(owner_user_id)),
         )
-        outcome = result.data if isinstance(result.data, dict) else {}
+        outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
         if outcome.get("success"):
             return web.json_response(outcome, headers=_no_index_headers())
         if outcome.get("error") == "not_found":

@@ -1,11 +1,11 @@
 # Food City 🍔 - Telegram Mini App Platform
 
-A production-grade fast food ordering platform built as a white-label SaaS on Telegram Mini Apps. Supports 3 languages natively (Uzbek, Russian, English), full admin panel, cart, FSM-based F&B menu wizard, caching, Webhooks, loyalty points, coupons, Supabase storage, PostgreSQL RL policies. 
+A production-grade fast food ordering platform built as a white-label SaaS on Telegram Mini Apps. Supports 3 languages natively (Uzbek, Russian, English), full admin panel, cart, FSM-based F&B menu wizard, caching, Webhooks, loyalty points, coupons, PostgreSQL, and Supabase Storage.
 
 ## Stack
 - Python 3.11, aiogram 3.7.0, aiohttp 3.9
 - Telegram Mini Apps (Frontend: Pure HTML/JS/CSS without frameworks)
-- Database: Supabase (PostgreSQL) + Storage
+- Bot database: PostgreSQL via psycopg 3; Supabase Storage remains for images/promotions
 - Deploy: Docker + Railway
 
 ## Project Structure
@@ -29,7 +29,7 @@ asosiy yo'nalish bor:
 2. **Admin panel** — buyurtmalar, menu, kuryerlar, kuponlar, foydalanuvchilar,
    banner/story, broadcast, analitika va to'lov boshqaruvi.
 3. **Telegram bot/backend** — foydalanuvchi holati, admin/kuryer buyruqlari,
-   webhook/polling, REST API, bildirishnomalar va Supabase bilan ishlash.
+   webhook/polling, REST API, PostgreSQL va Supabase Storage integratsiyasi.
 
 ### Asosiy arxitektura
 
@@ -37,8 +37,8 @@ asosiy yo'nalish bor:
   aiogram dispatcher, webhook, local polling, static dist xizmati va health
   endpointni ishga tushiradi.
 - `bot/config.py`: Pydantic sozlamalar va startup fail-fast tekshiruvlari.
-- `bot/database.py`: Supabase client, thread-pooled database calls,
-  cachelar, buyurtma va xizmatlar uchun baza funksiyalari.
+- `bot/database.py`: `DATABASE_URL` orqali psycopg connection pool, thread-pooled
+  SQL calls, cachelar, buyurtma va xizmatlar uchun baza funksiyalari.
 - `bot/api/router.py`: mijoz va admin REST endpointlarining asosiy qismi.
 - `bot/api/admin_api.py`, `payments_api.py`, `promo_api.py`: analitika,
   Click/Payme va promo-content endpointlari.
@@ -54,13 +54,13 @@ asosiy yo'nalish bor:
   sozlamalari.
 - `miniapp-react/dist/`: build artefacti. Backend ham mavjud distni statik
   fayllar sifatida xizmatchi qiladi.
-- `supabase/schema.sql`: bazaviy schema. `migrations/001` dan `009` gacha
+- `supabase/schema.sql`: bazaviy schema. `migrations/001` dan `010` gacha
   ketma-ket migrationlar kerak.
 
 Buyurtma oqimi ikki tomonlama himoyalangan: frontend tekshiruvlardan tashqari,
-`create_order_atomic` RPC ichida itemlar, balans, kupon, limit va summalar
-tekshiriladi. Buyurtmani bekor qilish, loyalty va kuponni qaytarish ham bazaviy
-RPC/atomic funksiyalarda bajariladi. Payment webhooklarini o'zgartirayotganda
+`create_order_atomic` PostgreSQL funksiyasi ichida itemlar, balans, kupon, limit
+va summalar tekshiriladi. Buyurtmani bekor qilish, loyalty va kuponni qaytarish
+ham bazaviy SQL funksiyalarda atomik bajariladi. Payment webhooklarini o'zgartirayotganda
 imzo, idempotency va dbdagi summani albatta tekshiring.
 
 ### Ishga tushirish
@@ -93,15 +93,18 @@ Productionda `LOCAL_POLLING=false` bo'lishi kerak.
 ### Konfiguratsiya qoidalari
 
 - `.env.example` dan `.env` yarating.
-- Asosiy nomlar: `BOT_TOKEN`, `SUPABASE_URL` yoki eski `PROJECT_URL`,
-  `SUPABASE_SERVICE_KEY` yoki `SERVICE_ROLE`, `SUPABASE_ANON_KEY` yoki
-  `ANON_PUBLIC`, `WEBHOOK_URL`, `WEBHOOK_SECRET`, `ADMIN_PIN`,
-  `ADMIN_CHAT_ID`, `SUPERADMIN_IDS`.
+- Bot PostgreSQL bazasiga `DATABASE_URL` orqali ulanadi. Kubernetes ichida
+  bot va PostgreSQL bir namespace'da bo'lsa, service DNS nomidan foydalaning.
+- Asosiy bot sozlamalari: `BOT_TOKEN`, `DATABASE_URL`, `WEBHOOK_URL`,
+  `WEBHOOK_SECRET`, `ADMIN_PIN`, `ADMIN_CHAT_ID`, `SUPERADMIN_IDS`.
+- Supabase Storage uchun `SUPABASE_URL` yoki `PROJECT_URL` va
+  `SUPABASE_SERVICE_KEY` yoki `SERVICE_ROLE` kerak.
 - `.env`, token, Supabase service role yoki payment secretlarini commit
   qilmang.
 - `ADMIN_PIN` kamida 6 belgili bo'lishi va standart qiymatdan farqli bo'lishi
   kerak. `111111`, `123456` va `000000` productionda rad etiladi.
-- Supabase migrationlarni raqam tartibida qo'llang: 001–009.
+- PostgreSQL schema va funksiyalarni Supabase SQL migrationlaridan
+  `supabase/migrations/` papkasida tayyorlangan tartibda o'rnating.
 - Migration `009` atomic order ID, server-side order validation, atomic admin
   cancellation, RLS hardening va analitika/courier indekslarini o'rnatadi.
 - Payment secretlarini logga chiqarmang va frontendga service role bermang.
@@ -111,7 +114,7 @@ Productionda `LOCAL_POLLING=false` bo'lishi kerak.
 1. Birinchi navbatda tegishli qatlamni aniqlang:
    - Telegram oqimi → `bot/handlers`
    - REST/API → `bot/api`
-   - DB/RPC/cache → `bot/database.py` va `supabase/migrations`
+   - DB/SQL/cache → `bot/database.py` va `supabase/migrations`
    - mijoz UI → `miniapp-react/src/customer`
    - admin UI → `miniapp-react/src/admin`
 2. Xizmat va UI nomenklaturasi mavjud kabilaricha qolishini saqlang:
@@ -119,10 +122,10 @@ Productionda `LOCAL_POLLING=false` bo'lishi kerak.
    `cancelled`; til kodlari `uz`, `ru`, `en`; paymentlar `cash`, `click`,
    `payme`.
 3. Buyurtma, kupon yoki ballni o'zgartiradigan logikani faqat frontendda emas,
-   backend RPC/baza darajasida ham atomik bajaring.
+   backend/PostgreSQL transaction yoki funksiyasida ham atomik bajaring.
 4. API response va admin role (`superadmin`, `admin`, `staff`) xavfsizligini
    saqlang. Admin PIN sessiyasi `users` yozuviga ulanmaydi.
-5. Supabase jadvali yoki RPC o'zgarsa, avval migration qo'shing; migrationni
+5. Jadval yoki PostgreSQL funksiyasi o'zgarsa, avval migration qo'shing; migrationni
    tayyor schema/seed bilan adashtirmang.
 6. Frontend o'zgarsa, odatda source fayllarni tahrirlang. `dist/` ni qo'lda
    tahrirlamang; build keyin `dist/`ni yangilaydi.
@@ -144,9 +147,9 @@ npm run build
 curl http://127.0.0.1:8000/health
 ```
 
-Loyihada hozircha alohida Python test suite/JS test script mavjud emas.
-Shuning uchun payment, order, cancellation, auth va migrations o'zgarishlarini
-Supabase test project yoki ma'lum `.env` bilan real oqimda tekshirish kerak.
+Python regression tests `python -m unittest discover -s tests` orqali ishlaydi.
+PostgreSQL bilan real integratsion tekshiruv uchun `DATABASE_URL` konfiguratsiyasi
+va migrationlar qo'llangan test bazasi kerak.
 
 ### Tahrirlashda e'tibor
 
@@ -162,13 +165,12 @@ Supabase test project yoki ma'lum `.env` bilan real oqimda tekshirish kerak.
 
 ## Deployment
 
-1. **Supabase Setup**:
-   - Create a project on [Supabase](https://supabase.com).
-   - Go to SQL Editor -> run `supabase/schema.sql`
-   - Run `supabase/rls_policies.sql` to secure the database.
-   - Run `supabase/seed.sql` to insert demo items.
-   - Run all SQL migrations in `supabase/migrations/` in numeric order.
-   - Go to Storage -> Create bucket `menu-images` -> make it **Public**.
+1. **PostgreSQL and Storage Setup**:
+   - Provision PostgreSQL and apply `supabase/schema.sql` plus the required SQL
+     migrations from `supabase/migrations/`.
+   - Set `DATABASE_URL` to that PostgreSQL instance's connection string.
+   - Configure Supabase Storage separately and create a public `menu-images`
+     bucket for product images.
 
 2. **Frontend Deployment**:
    - Deploy `miniapp/` folder to Vercel/Netlify/GitHub Pages.
@@ -182,8 +184,9 @@ Supabase test project yoki ma'lum `.env` bilan real oqimda tekshirish kerak.
    Rename `.env.example` to `.env` and fill the keys:
    ```env
    BOT_TOKEN=123:ABC
+   DATABASE_URL=postgresql://user:password@postgres:5432/fastfood
    SUPABASE_URL=https://your-db.supabase.co
-   SUPABASE_SERVICE_KEY=eyJ...
+   SUPABASE_SERVICE_KEY=eyJ... # Storage only; keep private
    SUPABASE_ANON_KEY=eyJ...
    MINI_APP_URL=https://your-app.vercel.app/index.html
    ADMIN_PANEL_URL=https://your-app.vercel.app/admin.html

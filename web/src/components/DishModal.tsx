@@ -2,12 +2,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { Check, Minus, Plus, Sparkles, X } from 'lucide-react';
+import { Check, Minus, Plus, X } from 'lucide-react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { useCart } from '@/context/CartContext';
-import { resolveMediaUrl, type MenuItem } from '@/lib/api';
+import { getMenuImage, stripEmoji, type MenuItem } from '@/lib/api';
 import { formatPrice, getLocalizedField, getMessages, type Locale } from '@/lib/i18n';
+import { flyToCart } from '@/lib/cartMotion';
 
 function DishModalContent({
   item,
@@ -90,18 +91,20 @@ function DishModalContent({
   const existingQty = hydrated ? getItemQty(item.id) : 0;
   const name = getLocalizedField(item, 'name', locale);
   const description = getLocalizedField(item, 'description', locale);
-  const mediaSrc = resolveMediaUrl(item.image_url || item.image_thumb_url);
+  const image = getMenuImage(item);
+  const badgeText = stripEmoji(item.badge || '');
   const unavailable = item.is_available === false;
 
-  const handleConfirmAdd = () => {
+  const handleConfirmAdd = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (unavailable || closing) return;
     addItem(item, modalQty);
+    flyToCart(event.currentTarget);
     beginClose();
   };
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-4 ${
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-[#211917]/75 p-0 sm:items-center sm:p-4 ${
         closing ? 'fc-modal-backdrop-exit' : 'fc-animate-fade-in'
       }`}
       role="dialog"
@@ -113,7 +116,7 @@ function DishModalContent({
     >
       <div
         ref={panelRef}
-        className={`relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-[var(--border)] bg-[var(--card-bg)] shadow-2xl sm:rounded-3xl ${
+        className={`relative flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[var(--radius-ui)] bg-[var(--card-bg)] shadow-[var(--shadow-float)] sm:rounded-[var(--radius-ui)] ${
           closing ? 'fc-modal-panel-exit' : 'fc-modal-panel-enter'
         }`}
       >
@@ -128,40 +131,26 @@ function DishModalContent({
           type="button"
           onClick={beginClose}
           aria-label={t.menu.closeModal}
-          className="absolute right-3.5 top-3.5 z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-md transition-all duration-150 hover:bg-black/80 active:scale-95"
+          className="absolute right-3.5 top-3.5 z-10 flex h-11 w-11 cursor-pointer items-center justify-center rounded-[var(--radius-ui)] bg-[#211917]/85 text-white transition-all duration-150 hover:bg-[#211917] active:scale-95"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
 
         <div className="relative aspect-[16/11] w-full shrink-0 bg-[var(--chip-bg)]">
-          {mediaSrc ? (
-            <Image
-              src={mediaSrc}
-              alt={name}
-              fill
-              sizes="(max-width: 640px) 100vw, 520px"
-              className="object-cover"
-            />
-          ) : (
-            <div className="dish-fallback-surface relative flex h-full w-full items-center justify-center">
-              <span
-                className="pointer-events-none absolute h-44 w-44 rounded-full border border-dashed border-[var(--primary)]/18"
-                aria-hidden="true"
-              />
-              <span
-                className="pointer-events-none absolute h-28 w-28 rounded-full bg-white/65 shadow-sm dark:bg-white/10"
-                aria-hidden="true"
-              />
-              <span className="relative text-6xl drop-shadow-sm">{item.emoji || '🍽️'}</span>
-            </div>
-          )}
+          <Image
+            src={image.src}
+            alt={image.isPlaceholder ? '' : name}
+            fill
+            sizes="(max-width: 640px) 100vw, 520px"
+            className="object-cover"
+          />
 
-          {item.badge ? (
+          {badgeText ? (
             <Badge
               variant="brand"
-              className="absolute bottom-3 left-4 px-3 py-1 text-xs font-black uppercase shadow-sm"
+              className="absolute bottom-3 left-4 px-3 py-1 font-black"
             >
-              {item.badge}
+              {badgeText}
             </Badge>
           ) : null}
         </div>
@@ -177,14 +166,6 @@ function DishModalContent({
           </div>
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <Badge
-              variant="outline"
-              className="rounded-lg border-[var(--chip-border)] bg-[var(--chip-bg)] px-2.5 py-1 text-xs font-bold"
-            >
-              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>{t.menu.freshPrepared}</span>
-            </Badge>
-
             {existingQty > 0 ? (
               <Badge variant="success" className="rounded-lg px-2.5 py-1 text-xs font-extrabold tabular-nums">
                 <Check className="h-3.5 w-3.5" aria-hidden="true" />

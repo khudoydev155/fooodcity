@@ -4,8 +4,6 @@
   "private": true,
   "scripts": {
     "dev": "next dev --turbopack",
-    "dev:mock": "node dev-mock/start-dev-mock.mjs",
-    "mock:server": "node dev-mock/server.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",

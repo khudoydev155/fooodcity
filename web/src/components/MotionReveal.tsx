@@ -67,9 +67,9 @@ export function MotionReveal({
       ref={ref}
       style={phase === 'visible' && delayMs > 0 ? { transitionDelay: `${delayMs}ms` } : undefined}
       className={cn(
-        phase === 'hidden' && 'translate-y-4 opacity-0',
+        phase === 'hidden' && 'translate-y-3 opacity-0',
         phase === 'visible' &&
-          'translate-y-0 opacity-100 transition-[transform,opacity] duration-500 ease-[var(--ease-out-expo)]',
+          'translate-y-0 opacity-100 transition-[transform,opacity] duration-300 ease-[var(--ease-out-expo)]',
         className,
       )}
     >

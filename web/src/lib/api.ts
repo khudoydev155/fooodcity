@@ -1,9 +1,6 @@
 import type { Locale } from './i18n';
 
 export const PUBLIC_REVALIDATE_SECONDS = 45;
-const IS_NEXT_BUILD = process.env.NEXT_PHASE === 'phase-production-build';
-let warnedMissingBackendEnv = false;
-let warnedUnreachableBackend = false;
 
 export class BackendFetchError extends Error {
   status: number | null;
@@ -26,6 +23,11 @@ export interface BranchInfo {
   address_ru?: string;
   address_en?: string;
   hours?: string;
+  latitude?: number | string;
+  longitude?: number | string;
+  lat?: number | string;
+  lon?: number | string;
+  lng?: number | string;
   pickup_available?: boolean;
   delivery_available?: boolean;
   [key: string]: unknown;
@@ -99,6 +101,26 @@ export interface MenuItem {
   total_ordered?: number;
   categories?: MenuCategory | null;
   [key: string]: unknown;
+}
+
+function isMenuItem(value: unknown): value is MenuItem {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.category_id === 'string' &&
+    typeof value.name_uz === 'string' &&
+    typeof value.price === 'number' &&
+    typeof value.is_available === 'boolean'
+  );
+}
+
+function isMenuCategory(value: unknown): value is MenuCategory {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    typeof value.name_uz === 'string' &&
+    typeof value.sort_order === 'number'
+  );
 }
 
 export interface Promotion {
@@ -191,23 +213,24 @@ export interface WebOrderStatusData {
   note?: string;
 }
 
-const LOCAL_WEBP_IMAGE_STEMS = new Set([
-  'iskandar_kabob',
-  'kushbashi_pide',
-  'lavash',
-  'royal_hotdog',
-  'tombik_doner',
-]);
+const LOCAL_DISH_PLACEHOLDERS = [
+  '/images/lavash.webp',
+  '/images/tombik_doner.webp',
+  '/images/iskandar_kabob.webp',
+  '/images/kushbashi_pide.webp',
+  '/images/royal_hotdog.webp',
+] as const;
 
 export function getServerApiBase(): string {
   const configured = (process.env.BACKEND_INTERNAL_URL || '').trim();
-  if (!configured && IS_NEXT_BUILD && !warnedMissingBackendEnv) {
-    warnedMissingBackendEnv = true;
-    console.warn(
-      '[foodcity-web] WARNING: BACKEND_INTERNAL_URL is unset during next build; defaulting to http://127.0.0.1:8000.',
-    );
+  if (!configured && process.env.NODE_ENV === 'production') {
+    throw new Error('BACKEND_INTERNAL_URL is required in production.');
   }
-  const base = configured || process.env.NEXT_PUBLIC_API_BASE || 'http://127.0.0.1:8000';
+  const base = configured || 'http://127.0.0.1:8000';
+  const parsed = new URL(base);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('BACKEND_INTERNAL_URL must use HTTP or HTTPS.');
+  }
   return base.replace(/\/+$/, '');
 }
 
@@ -216,7 +239,16 @@ export function getClientApiBase(): string {
 }
 
 export function getSiteUrl(): string {
-  return (process.env.NEXT_PUBLIC_SITE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+  const configured = (process.env.NEXT_PUBLIC_SITE_URL || '').trim();
+  if (!configured && process.env.NODE_ENV === 'production') {
+    throw new Error('NEXT_PUBLIC_SITE_URL is required in production.');
+  }
+  const siteUrl = configured || 'http://127.0.0.1:3000';
+  const parsed = new URL(siteUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('NEXT_PUBLIC_SITE_URL must use HTTP or HTTPS.');
+  }
+  return siteUrl.replace(/\/+$/, '');
 }
 
 export function resolveMediaUrl(rawUrl?: string | null): string | null {
@@ -228,17 +260,36 @@ export function resolveMediaUrl(rawUrl?: string | null): string | null {
     return trimmed;
   }
 
-  const localMatch = trimmed.match(/^\/?images\/([a-zA-Z0-9_-]+)\.(?:png|jpe?g|webp)$/i);
-  if (localMatch && LOCAL_WEBP_IMAGE_STEMS.has(localMatch[1])) {
-    return `/images/${localMatch[1]}.webp`;
-  }
-
   if (trimmed.startsWith('/')) {
     const clientBase = getClientApiBase();
     return clientBase ? `${clientBase}${trimmed}` : trimmed;
   }
 
   return trimmed;
+}
+
+export function getMenuImage(
+  item: { id: string; image_url?: string | null; image_thumb_url?: string | null },
+  preferThumbnail = false,
+): { src: string; isPlaceholder: boolean } {
+  const imageUrl = preferThumbnail
+    ? item.image_thumb_url || item.image_url
+    : item.image_url || item.image_thumb_url;
+  const resolved = resolveMediaUrl(imageUrl);
+  if (resolved) return { src: resolved, isPlaceholder: false };
+
+  const index = [...item.id].reduce((sum, character) => sum + character.charCodeAt(0), 0);
+  return {
+    src: LOCAL_DISH_PLACEHOLDERS[index % LOCAL_DISH_PLACEHOLDERS.length],
+    isPlaceholder: true,
+  };
+}
+
+export function stripEmoji(value: string): string {
+  return value
+    .replace(/\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?/gu, '')
+    .replace(/[\u200D\uFE0E\uFE0F]/g, '')
+    .trim();
 }
 
 export function sanitizeExternalHref(href?: string | null): string | null {
@@ -266,57 +317,16 @@ export function buildMenuRedirectHref(locale: Locale, linkUrl?: string | null): 
   return safe;
 }
 
-export const DEFAULT_PUBLIC_CONFIG: PublicConfig = {
-  site_name: 'Food City',
-  delivery: {
-    mode: 'flat_fee',
-    fee: 0,
-    currency: 'UZS',
-  },
-  loyalty: {
-    earn_per_uzs: 1000,
-    point_value_uzs: 10,
-    max_discount_percent: 30,
-  },
-  contacts: {
-    phones: [],
-    instagram_handle: '',
-    instagram_url: '',
-    telegram_bot_handle: '',
-    telegram_bot_url: '',
-    opening_hours: '',
-  },
-  branches: [],
-  is_active: true,
-  disabled_message: '',
-  payment_methods: {
-    cash: true,
-    click: false,
-    payme: false,
-  },
-  auth: {
-    mode: 'telegram_bot_link',
-    turnstile_enabled: false,
-    turnstile_site_key: '',
-  },
-  available: false,
-};
-
-function warnBuildFallbackOnce(url: string, detail: string): void {
-  if (!IS_NEXT_BUILD || warnedUnreachableBackend) return;
-  warnedUnreachableBackend = true;
-  console.warn(
-    `[foodcity-web] WARNING: Backend fetch failed during next build (${url}: ${detail}). Static HTML uses temporary offline fallback; ISR will refresh once backend is reachable.`,
-  );
+function invalidResponse(path: string, detail: string): BackendFetchError {
+  const url = `${getServerApiBase()}${path}`;
+  return new BackendFetchError(`Invalid backend response for ${path}: ${detail}`, url);
 }
 
-/**
- * Fetches public JSON from the backend for Server Components / ISR.
- * At runtime, non-OK or network failures ALWAYS throw so Next.js ISR keeps
- * the last good cached page instead of caching empty fallback data.
- * Only during `next build` (`phase-production-build`) returns `null` with a clear warning.
- */
-async function fetchJsonServer<T>(path: string, revalidate = PUBLIC_REVALIDATE_SECONDS): Promise<T | null> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+async function fetchJsonServer<T>(path: string, revalidate = PUBLIC_REVALIDATE_SECONDS): Promise<T> {
   const url = `${getServerApiBase()}${path}`;
   try {
     const res = await fetch(url, {
@@ -325,10 +335,6 @@ async function fetchJsonServer<T>(path: string, revalidate = PUBLIC_REVALIDATE_S
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
-      if (IS_NEXT_BUILD) {
-        warnBuildFallbackOnce(url, `HTTP ${res.status}`);
-        return null;
-      }
       throw new BackendFetchError(`Backend returned HTTP ${res.status} for ${path}`, url, res.status);
     }
     return (await res.json()) as T;
@@ -337,42 +343,54 @@ async function fetchJsonServer<T>(path: string, revalidate = PUBLIC_REVALIDATE_S
       throw err;
     }
     const msg = err instanceof Error ? err.message : 'network error';
-    if (IS_NEXT_BUILD) {
-      warnBuildFallbackOnce(url, msg);
-      return null;
-    }
     throw new BackendFetchError(`Backend request failed for ${path}: ${msg}`, url, null);
   }
 }
 
 export async function fetchPublicConfig(): Promise<PublicConfig> {
-  const data = await fetchJsonServer<Partial<PublicConfig>>('/api/public/config', PUBLIC_REVALIDATE_SECONDS);
-  if (!data) {
-    return DEFAULT_PUBLIC_CONFIG;
+  const path = '/api/public/config';
+  const data = await fetchJsonServer<unknown>(path, PUBLIC_REVALIDATE_SECONDS);
+  if (
+    !isRecord(data) ||
+    typeof data.site_name !== 'string' ||
+    !isRecord(data.delivery) ||
+    typeof data.delivery.mode !== 'string' ||
+    typeof data.delivery.fee !== 'number' ||
+    typeof data.delivery.currency !== 'string' ||
+    !isRecord(data.loyalty) ||
+    typeof data.loyalty.earn_per_uzs !== 'number' ||
+    typeof data.loyalty.point_value_uzs !== 'number' ||
+    typeof data.loyalty.max_discount_percent !== 'number' ||
+    !isRecord(data.contacts) ||
+    !Array.isArray(data.contacts.phones) ||
+    !data.contacts.phones.every((phone) => typeof phone === 'string') ||
+    typeof data.contacts.instagram_handle !== 'string' ||
+    typeof data.contacts.instagram_url !== 'string' ||
+    typeof data.contacts.telegram_bot_handle !== 'string' ||
+    typeof data.contacts.telegram_bot_url !== 'string' ||
+    typeof data.contacts.opening_hours !== 'string' ||
+    !Array.isArray(data.branches) ||
+    !data.branches.every(
+      (branch) =>
+        isRecord(branch) &&
+        typeof branch.id === 'string' &&
+        typeof branch.name_uz === 'string' &&
+        typeof branch.address_uz === 'string',
+    ) ||
+    typeof data.is_active !== 'boolean' ||
+    typeof data.disabled_message !== 'string' ||
+    !isRecord(data.payment_methods) ||
+    typeof data.payment_methods.cash !== 'boolean' ||
+    typeof data.payment_methods.click !== 'boolean' ||
+    typeof data.payment_methods.payme !== 'boolean' ||
+    !isRecord(data.auth) ||
+    typeof data.auth.mode !== 'string' ||
+    typeof data.auth.turnstile_enabled !== 'boolean' ||
+    typeof data.auth.turnstile_site_key !== 'string'
+  ) {
+    throw invalidResponse(path, 'required public configuration fields are missing or invalid');
   }
-  return {
-    site_name: data.site_name || 'Food City',
-    delivery: data.delivery ?? DEFAULT_PUBLIC_CONFIG.delivery,
-    loyalty: data.loyalty ?? DEFAULT_PUBLIC_CONFIG.loyalty,
-    contacts: {
-      phones: Array.isArray(data.contacts?.phones) ? data.contacts.phones : [],
-      instagram_handle: data.contacts?.instagram_handle || '',
-      instagram_url: data.contacts?.instagram_url || '',
-      telegram_bot_handle: data.contacts?.telegram_bot_handle || '',
-      telegram_bot_url: data.contacts?.telegram_bot_url || '',
-      opening_hours: data.contacts?.opening_hours || '',
-    },
-    branches: Array.isArray(data.branches) ? data.branches : [],
-    is_active: data.is_active ?? true,
-    disabled_message: data.disabled_message || '',
-    payment_methods: {
-      cash: data.payment_methods?.cash ?? true,
-      click: data.payment_methods?.click ?? false,
-      payme: data.payment_methods?.payme ?? false,
-    },
-    auth: data.auth ?? DEFAULT_PUBLIC_CONFIG.auth,
-    available: true,
-  };
+  return { ...(data as Omit<PublicConfig, 'available'>), available: true };
 }
 
 export async function fetchMenuCatalog(): Promise<{
@@ -380,67 +398,89 @@ export async function fetchMenuCatalog(): Promise<{
   items: MenuItem[];
   available: boolean;
 }> {
-  const [cats, items] = await Promise.all([
-    fetchJsonServer<MenuCategory[]>('/api/menu/categories', PUBLIC_REVALIDATE_SECONDS),
-    fetchJsonServer<MenuItem[]>('/api/menu', PUBLIC_REVALIDATE_SECONDS),
+  const [items, categories] = await Promise.all([
+    fetchJsonServer<unknown>('/api/menu', PUBLIC_REVALIDATE_SECONDS),
+    fetchJsonServer<unknown>('/api/menu/categories', PUBLIC_REVALIDATE_SECONDS),
   ]);
-  const available = Array.isArray(cats) && Array.isArray(items);
+  if (!Array.isArray(items) || !items.every(isMenuItem)) {
+    throw invalidResponse('/api/menu', 'expected an array of valid menu items');
+  }
+  if (!Array.isArray(categories) || !categories.every(isMenuCategory)) {
+    throw invalidResponse('/api/menu/categories', 'expected an array of valid categories');
+  }
   return {
-    categories: Array.isArray(cats) ? cats : [],
-    items: Array.isArray(items) ? items : [],
-    available,
+    categories,
+    items,
+    available: true,
   };
 }
 
 export async function fetchPromotions(): Promise<Promotion[]> {
-  const promos = await fetchJsonServer<Promotion[]>('/api/promotions', PUBLIC_REVALIDATE_SECONDS);
-  if (!Array.isArray(promos)) return [];
-  return promos.filter((p) => p && p.is_active !== false);
+  const promos = await fetchJsonServer<unknown>('/api/promotions', PUBLIC_REVALIDATE_SECONDS);
+  if (!Array.isArray(promos)) {
+    throw invalidResponse('/api/promotions', 'expected a promotion array');
+  }
+  if (
+    !promos.every(
+      (promo) =>
+        isRecord(promo) &&
+        typeof promo.id === 'string' &&
+        (promo.kind === 'story' || promo.kind === 'banner') &&
+        typeof promo.title_uz === 'string' &&
+        typeof promo.image_url === 'string' &&
+        typeof promo.sort_order === 'number' &&
+        typeof promo.is_active === 'boolean',
+    )
+  ) {
+    throw invalidResponse('/api/promotions', 'expected an array of valid promotions');
+  }
+  return promos.filter((promo) => (promo as Promotion).is_active);
 }
 
 export async function fetchPaymentMethods(): Promise<PaymentMethodsStatus> {
-  const data = await fetchJsonServer<Partial<PaymentMethodsStatus>>('/api/payments/methods', 60);
-  if (!data) {
-    return DEFAULT_PUBLIC_CONFIG.payment_methods;
+  const path = '/api/payments/methods';
+  const data = await fetchJsonServer<unknown>(path, 60);
+  if (
+    !isRecord(data) ||
+    typeof data.cash !== 'boolean' ||
+    typeof data.click !== 'boolean' ||
+    typeof data.payme !== 'boolean'
+  ) {
+    throw invalidResponse(path, 'cash, click, and payme availability are required');
   }
   return {
-    cash: data.cash ?? true,
-    click: Boolean(data.click),
-    payme: Boolean(data.payme),
+    cash: data.cash,
+    click: data.click,
+    payme: data.payme,
   };
 }
 
-export async function fetchClientMenuSnapshot(): Promise<MenuItem[] | null> {
+export async function fetchClientMenuSnapshot(): Promise<MenuItem[]> {
   const base = getClientApiBase();
   const url = `${base}/api/menu`;
+  let res: Response;
   try {
-    const res = await fetch(url, {
+    res = await fetch(url, {
       cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) return null;
-    const data = (await res.json()) as unknown;
-    return Array.isArray(data) ? (data as MenuItem[]) : null;
-  } catch {
-    return null;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'network error';
+    throw new BackendFetchError(`Backend request failed for /api/menu: ${detail}`, url, null);
   }
-}
-
-export async function fetchClientPaymentMethods(): Promise<PaymentMethodsStatus | null> {
-  const base = getClientApiBase();
-  try {
-    const res = await fetch(`${base}/api/payments/methods`, {
-      cache: 'no-store',
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as Partial<PaymentMethodsStatus>;
-    return {
-      cash: data.cash ?? true,
-      click: Boolean(data.click),
-      payme: Boolean(data.payme),
-    };
-  } catch {
-    return null;
+  if (!res.ok) {
+    throw new BackendFetchError(
+      `Backend returned HTTP ${res.status} for /api/menu`,
+      url,
+      res.status,
+    );
   }
+  const data = (await res.json()) as unknown;
+  if (!Array.isArray(data) || !data.every(isMenuItem)) {
+    throw new BackendFetchError(
+      'Invalid backend response for /api/menu: expected an array of valid menu items',
+      url,
+    );
+  }
+  return data;
 }
