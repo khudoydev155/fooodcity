@@ -6,7 +6,7 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const badgeVariants: Record<NonNullable<BadgeProps['variant']>, string> = {
-  brand: 'brand-gradient text-white shadow-xs',
+  brand: 'brand-gradient text-white',
   soft: 'border border-[var(--primary)]/25 bg-[var(--primary)]/10 text-[var(--primary-text)]',
   accent: 'bg-[var(--accent)]/18 text-[var(--accent-text)] border border-[var(--accent)]/35',
   success: 'bg-[var(--success)]/12 text-[var(--success-text)] border border-[var(--success)]/30',

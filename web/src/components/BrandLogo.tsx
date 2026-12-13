@@ -12,7 +12,7 @@ export function BrandLogo({
   return (
     <span className="group inline-flex items-center gap-2.5 select-none">
       <span
-        className="brand-gradient flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm transition-transform duration-200 ease-[var(--ease-spring)] group-hover:scale-105 group-hover:-rotate-3"
+        className="brand-gradient flex h-11 w-11 shrink-0 items-center justify-center rounded-[var(--radius-ui)] text-white transition-transform duration-200 ease-[var(--ease-spring)] group-hover:scale-105 group-hover:-rotate-3"
         aria-hidden="true"
       >
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">

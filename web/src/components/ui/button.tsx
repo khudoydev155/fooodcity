@@ -8,7 +8,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const variantClasses: Record<NonNullable<ButtonProps['variant']>, string> = {
   brand:
-    'brand-gradient text-white brand-shadow hover:brightness-105 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] disabled:opacity-50 disabled:shadow-none disabled:hover:translate-y-0',
+    'brand-gradient text-white hover:brightness-105 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.97] disabled:opacity-50 disabled:hover:translate-y-0',
   default:
     'bg-[var(--text)] text-[var(--bg)] hover:opacity-90 active:scale-[0.97] disabled:opacity-50',
   secondary:
@@ -22,10 +22,10 @@ const variantClasses: Record<NonNullable<ButtonProps['variant']>, string> = {
 };
 
 const sizeClasses: Record<NonNullable<ButtonProps['size']>, string> = {
-  sm: 'h-9 rounded-xl px-3.5 text-xs font-extrabold',
+  sm: 'h-11 rounded-[var(--radius-ui)] px-3.5 text-xs font-extrabold',
   md: 'h-11 rounded-2xl px-5 text-sm font-black',
   lg: 'h-13 rounded-2xl px-6 text-base font-black',
-  icon: 'h-10 w-10 rounded-xl p-0',
+  icon: 'h-11 w-11 rounded-[var(--radius-ui)] p-0',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(

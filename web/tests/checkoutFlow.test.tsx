@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CartProvider } from '@/context/CartContext';
 import { CheckoutPageView } from '@/components/CheckoutPageView';
-import { DEFAULT_PUBLIC_CONFIG, type PublicConfig } from '@/lib/api';
+import { type PublicConfig } from '@/lib/api';
 
 const pushMock = vi.fn();
 
@@ -12,7 +12,19 @@ vi.mock('next/navigation', () => ({
 }));
 
 const sampleConfig: PublicConfig = {
-  ...DEFAULT_PUBLIC_CONFIG,
+  site_name: 'Food City',
+  delivery: { mode: 'fixed', fee: 15000, currency: 'UZS' },
+  loyalty: { earn_per_uzs: 1000, point_value_uzs: 10, max_discount_percent: 30 },
+  contacts: {
+    phones: [],
+    instagram_handle: '',
+    instagram_url: '',
+    telegram_bot_handle: '',
+    telegram_bot_url: '',
+    opening_hours: '',
+  },
+  disabled_message: '',
+  auth: { mode: 'telegram_bot_link', turnstile_enabled: false, turnstile_site_key: '' },
   is_active: true,
   available: true,
   payment_methods: { cash: true, click: true, payme: false },

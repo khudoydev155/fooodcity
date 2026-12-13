@@ -48,6 +48,7 @@ interface CartContextValue {
   availableCount: number;
   subtotal: number;
   syncing: boolean;
+  syncError: boolean;
   syncReport: CartSyncReport | null;
   lastAdded: CartAddedEvent | null;
   getItemQty: (id: string) => number;
@@ -164,6 +165,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     () => false,
   );
   const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState(false);
   const [syncReport, setSyncReport] = useState<CartSyncReport | null>(null);
   const [lastAdded, setLastAdded] = useState<CartAddedEvent | null>(null);
 
@@ -255,9 +257,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
     async (snapshot?: MenuItem[]): Promise<CartSyncReport | null> => {
       if (!hydrated) return null;
       setSyncing(true);
+      setSyncError(false);
       try {
         const liveCatalog = snapshot ?? (await fetchClientMenuSnapshot());
-        if (!liveCatalog) return null;
 
         const byId = new Map<string, MenuItem>();
         for (const row of liveCatalog) {
@@ -320,6 +322,9 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
           setSyncReport(null);
         }
         return report;
+      } catch {
+        setSyncError(true);
+        return null;
       } finally {
         setSyncing(false);
       }
@@ -358,6 +363,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       availableCount,
       subtotal,
       syncing,
+      syncError,
       syncReport,
       lastAdded,
       getItemQty,
@@ -376,6 +382,7 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
       availableCount,
       subtotal,
       syncing,
+      syncError,
       syncReport,
       lastAdded,
       getItemQty,

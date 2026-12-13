@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     # ── Single Public Site Config Source (Project Facts) ───────
     PUBLIC_SITE_NAME: str = "FOOOD CITY"
     PUBLIC_DELIVERY_MODE: str = "fixed"
-    PUBLIC_OPENING_HOURS: str = "09:00-01:00"
-    PUBLIC_PHONES: List[str] = ["+998 94 671-90-09", "+998 95 672-90-09"]
+    PUBLIC_OPENING_HOURS: str = ""
+    PUBLIC_PHONES: List[str] = []
     PUBLIC_INSTAGRAM_HANDLE: str = "@fooodcity_official"
     PUBLIC_INSTAGRAM_URL: str = "https://www.instagram.com/fooodcity_official/"
     PUBLIC_TELEGRAM_BOT_HANDLE: str = "@foood_city_official_bot"
@@ -106,37 +106,17 @@ class Settings(BaseSettings):
 config = Settings()
 
 
-DEFAULT_PUBLIC_BRANCHES: List[Dict[str, Any]] = [
-    {
-        "id": "flagship",
-        "name_uz": "Food City (Asosiy filial)",
-        "name_ru": "Food City (Основной филиал)",
-        "name_en": "Food City (Flagship Branch)",
-        "address_uz": "Toshkent shahri (manzilni aniqlashtiring)",
-        "address_ru": "г. Ташкент (уточните адрес)",
-        "address_en": "Tashkent (update exact branch address)",
-        "hours": "09:00-01:00",
-        "pickup_available": True,
-        "delivery_available": True,
-    }
-]
-
-
 def get_public_branches(cfg: "Settings" = config) -> List[Dict[str, Any]]:
     raw = (cfg.PUBLIC_BRANCHES_JSON or "").strip()
-    if raw:
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, list) and parsed:
-                return parsed
-        except Exception:
-            pass
-    branches = []
-    for branch in DEFAULT_PUBLIC_BRANCHES:
-        item = dict(branch)
-        item["hours"] = cfg.PUBLIC_OPENING_HOURS or item.get("hours", "09:00-01:00")
-        branches.append(item)
-    return branches
+    if not raw:
+        return []
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("PUBLIC_BRANCHES_JSON must contain a valid JSON array") from exc
+    if not isinstance(parsed, list) or not all(isinstance(branch, dict) for branch in parsed):
+        raise ValueError("PUBLIC_BRANCHES_JSON must contain an array of branch objects")
+    return parsed
 
 
 def get_public_site_facts(cfg: "Settings" = config) -> Dict[str, Any]:

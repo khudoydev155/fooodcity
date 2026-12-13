@@ -44,7 +44,6 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
     path: pathname,
     open: false,
   });
-  const [scrolled, setScrolled] = useState(false);
   const prevCountRef = useRef<number | null>(null);
   const [badgePopKey, setBadgePopKey] = useState(0);
 
@@ -60,15 +59,6 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
-
-  useEffect(() => {
-    const onScroll = () => {
-      setScrolled(window.scrollY > 8);
-    };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
-  }, []);
 
   useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -120,6 +110,8 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
 
   const isHome = pathname === `/${locale}` || pathname === `/${locale}/`;
   const isMenu = pathname.startsWith(`/${locale}/menu`);
+  const isPromos = pathname.startsWith(`/${locale}/promos`);
+  const isBranches = pathname.startsWith(`/${locale}/branches`);
   const isCart = pathname.startsWith(`/${locale}/cart`);
   const isCheckout = pathname.startsWith(`/${locale}/checkout`);
 
@@ -131,11 +123,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
   return (
     <>
       <header
-        className={`sticky top-0 z-40 border-b backdrop-blur-xl transition-[background-color,border-color,box-shadow] duration-200 ${
-          scrolled
-            ? 'border-[var(--border)] bg-[var(--card-bg)]/94 shadow-[var(--shadow-card)]'
-            : 'border-[var(--border)]/70 bg-[var(--card-bg)]/84'
-        }`}
+        className="site-header"
       >
         <a
           href="#main-content"
@@ -144,7 +132,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
           {t.header.skipToContent}
         </a>
 
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="site-header-inner mx-auto flex h-16 items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-7">
             <Link
               href={`/${locale}`}
@@ -154,7 +142,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
               <BrandLogo siteName={siteName} subtitle={t.brandTagline} />
             </Link>
 
-            <nav aria-label="Main navigation" className="hidden items-center gap-1.5 md:flex">
+            <nav aria-label={t.header.menuToggle} className="hidden items-center gap-1.5 lg:flex">
               <Link
                 href={`/${locale}`}
                 aria-current={isHome ? 'page' : undefined}
@@ -176,6 +164,28 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                 }`}
               >
                 {t.nav.menu}
+              </Link>
+              <Link
+                href={`/${locale}/promos`}
+                aria-current={isPromos ? 'page' : undefined}
+                className={`rounded-xl px-3.5 py-2 text-sm font-extrabold transition-all duration-150 ${
+                  isPromos
+                    ? 'bg-[var(--primary)]/12 text-[var(--primary-text)] shadow-2xs'
+                    : 'text-[var(--text2)] hover:bg-[var(--chip-bg)] hover:text-[var(--text)]'
+                }`}
+              >
+                {t.nav.promos}
+              </Link>
+              <Link
+                href={`/${locale}/branches`}
+                aria-current={isBranches ? 'page' : undefined}
+                className={`rounded-xl px-3.5 py-2 text-sm font-extrabold transition-all duration-150 ${
+                  isBranches
+                    ? 'bg-[var(--primary)]/12 text-[var(--primary-text)] shadow-2xs'
+                    : 'text-[var(--text2)] hover:bg-[var(--chip-bg)] hover:text-[var(--text)]'
+                }`}
+              >
+                {t.nav.branches}
               </Link>
             </nav>
           </div>
@@ -226,11 +236,12 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
             {/* Cart Button */}
             <Link
               href={`/${locale}/cart`}
+              data-cart-target
               aria-label={t.header.cartLabel}
-              className={`inline-flex h-10 items-center gap-2 rounded-xl px-3.5 text-sm font-black transition-all duration-150 active:scale-[0.97] ${
+              className={`inline-flex h-11 items-center gap-2 rounded-[var(--radius-ui)] px-3.5 text-sm font-black transition-all duration-150 active:scale-[0.97] ${
                 isCart || (hydrated && availableCount > 0)
-                  ? 'brand-gradient brand-shadow text-white hover:brightness-105'
-                  : 'border border-[var(--chip-border)] bg-[var(--chip-bg)] text-[var(--text)] hover:border-[var(--primary)]/40 hover:bg-[var(--card-bg)]'
+                  ? 'bg-[var(--accent)] text-[var(--accent-text)] hover:brightness-105'
+                  : 'bg-[var(--chip-bg)] text-[var(--text)] hover:bg-[var(--bg-soft)]'
               }`}
             >
               <ShoppingBag className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -244,11 +255,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                   <span className="hidden lg:inline">• {formatPrice(subtotal, locale)}</span>
                 </span>
               ) : (
-                <span
-                  className={`inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1.5 text-xs font-extrabold tabular-nums ${
-                    isCart ? 'bg-white/22 text-white' : 'bg-[var(--text)]/10 text-[var(--text)]'
-                  }`}
-                >
+                <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--radius-ui)] bg-[var(--text)]/10 px-1.5 text-xs font-extrabold tabular-nums">
                   0
                 </span>
               )}
@@ -262,7 +269,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav-drawer"
               aria-label={t.header.menuToggle}
-              className="md:hidden"
+              className="lg:hidden"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <MenuIcon className="h-5 w-5" />}
             </Button>
@@ -272,13 +279,13 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
         {/* Animated Mobile Dropdown Panel */}
         <div
           id="mobile-nav-drawer"
-          className="fc-collapse border-t border-[var(--border)] bg-[var(--card-bg)] md:hidden"
+          className="fc-collapse bg-[var(--card-bg)] md:hidden"
           data-open={mobileMenuOpen ? 'true' : 'false'}
           aria-hidden={!mobileMenuOpen}
         >
           <div>
             <div className="px-4 py-3">
-              <nav aria-label="Mobile navigation" className="flex flex-col gap-1.5">
+              <nav aria-label={t.header.menuToggle} className="flex flex-col gap-1.5">
                 <Link
                   href={`/${locale}`}
                   tabIndex={mobileMenuOpen ? 0 : -1}
@@ -304,6 +311,30 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                   {t.nav.menu}
                 </Link>
                 <Link
+                  href={`/${locale}/promos`}
+                  tabIndex={mobileMenuOpen ? 0 : -1}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`rounded-xl px-3.5 py-2.5 text-sm font-bold transition-colors ${
+                    isPromos
+                      ? 'bg-[var(--primary)]/12 text-[var(--primary-text)]'
+                      : 'text-[var(--text)] hover:bg-[var(--chip-bg)]'
+                  }`}
+                >
+                  {t.nav.promos}
+                </Link>
+                <Link
+                  href={`/${locale}/branches`}
+                  tabIndex={mobileMenuOpen ? 0 : -1}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`rounded-xl px-3.5 py-2.5 text-sm font-bold transition-colors ${
+                    isBranches
+                      ? 'bg-[var(--primary)]/12 text-[var(--primary-text)]'
+                      : 'text-[var(--text)] hover:bg-[var(--chip-bg)]'
+                  }`}
+                >
+                  {t.nav.branches}
+                </Link>
+                <Link
                   href={`/${locale}/cart`}
                   tabIndex={mobileMenuOpen ? 0 : -1}
                   onClick={() => setMobileMenuOpen(false)}
@@ -317,8 +348,8 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                 </Link>
               </nav>
 
-              <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-3">
-                <span className="text-xs font-bold text-[var(--text2)]">{t.header.languageLabel}</span>
+              <div className="mt-3 flex items-center justify-between pt-3">
+                <span className="text-sm font-bold text-[var(--text2)]">{t.header.languageLabel}</span>
                 <div className="inline-flex items-center rounded-xl border border-[var(--chip-border)] bg-[var(--chip-bg)] p-0.5">
                   {SUPPORTED_LOCALES.map((loc) => (
                     <Link
@@ -343,15 +374,14 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
         </div>
       </header>
 
-      {/* Non-intrusive Add-to-Cart confirmation toast */}
-      <div
-        aria-live="polite"
-        className="pointer-events-none fixed inset-x-4 bottom-20 z-40 flex justify-center md:inset-x-auto md:right-6 md:bottom-6 md:justify-end"
-      >
-        {showAddedToast && lastAdded ? (
+      {showAddedToast && lastAdded ? (
+        <div
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-4 bottom-20 z-40 flex justify-center md:inset-x-auto md:right-6 md:bottom-6 md:justify-end"
+        >
           <div
             key={lastAdded.nonce}
-            className="fc-animate-sheet-up pointer-events-auto flex max-w-sm items-center gap-3 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)]/95 px-3.5 py-2.5 text-xs shadow-[var(--shadow-card-hover)] backdrop-blur-xl"
+            className="fc-animate-sheet-up pointer-events-auto flex max-w-sm items-center gap-3 rounded-[var(--radius-ui)] bg-[var(--card-bg)] px-3.5 py-2.5 text-xs shadow-[var(--shadow-float)]"
           >
             <span
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[var(--success)] text-white"
@@ -374,8 +404,8 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </div>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </>
   );
 }

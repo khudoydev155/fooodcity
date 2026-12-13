@@ -217,13 +217,25 @@ async def _read_json_dict(request: web.Request) -> dict | None:
 
 @routes.get("/api/menu")
 async def get_public_menu(request: web.Request):
-    items = await db.get_public_menu()
+    if not db.is_configured:
+        raise web.HTTPServiceUnavailable(text="Menu database is not configured")
+    try:
+        items = await db.get_public_menu()
+    except Exception as exc:
+        logger.exception("Public menu lookup failed")
+        raise web.HTTPServiceUnavailable(text="Menu data is temporarily unavailable") from exc
     return web.json_response(items, headers={"Cache-Control": "public, max-age=30"})
 
 
 @routes.get("/api/menu/categories")
 async def get_categories(request: web.Request):
-    cats = await db.get_categories(active_only=True)
+    if not db.is_configured:
+        raise web.HTTPServiceUnavailable(text="Menu database is not configured")
+    try:
+        cats = await db.get_categories(active_only=True)
+    except Exception as exc:
+        logger.exception("Public menu category lookup failed")
+        raise web.HTTPServiceUnavailable(text="Menu categories are temporarily unavailable") from exc
     return web.json_response(cats, headers={"Cache-Control": "public, max-age=60"})
 
 

@@ -1,7 +1,16 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
 
-const backendInternalUrl = (process.env.BACKEND_INTERNAL_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const configuredBackendUrl = (process.env.BACKEND_INTERNAL_URL || '').trim();
+if (!configuredBackendUrl && process.env.NODE_ENV === 'production') {
+  throw new Error('BACKEND_INTERNAL_URL is required for production builds and runtime.');
+}
+
+const backendInternalUrl = (configuredBackendUrl || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const parsedBackendUrl = new URL(backendInternalUrl);
+if (parsedBackendUrl.protocol !== 'http:' && parsedBackendUrl.protocol !== 'https:') {
+  throw new Error('BACKEND_INTERNAL_URL must use HTTP or HTTPS.');
+}
 
 const nextConfig: NextConfig = {
   turbopack: {

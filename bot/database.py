@@ -311,7 +311,7 @@ class DatabaseManager:
                 return filtered
             except Exception as e:
                 logger.error(f"Error get_public_menu: {e}")
-                return []
+                raise
 
     async def get_menu_item(self, item_id: str):
         try:
@@ -1552,7 +1552,7 @@ class DatabaseManager:
                 return data
             except Exception as e:
                 logger.error(f"Error get_categories: {e}")
-                return []
+                raise
 
     async def get_category(self, category_id: str):
         try:
