@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { Banknote, Bike, CheckCircle2, Clock, LogOut, MapPin, Phone, Truck, User } from 'lucide-react';
 import { apiGet, apiPost } from './api';
 import type { AdminOrder, ToastType } from './types';
 import { playBeep } from './notifications';
@@ -14,12 +15,12 @@ function formatMoney(n: number | null | undefined): string {
 }
 
 // Kuryer uchun: pul olish kerakmi yoki yo'qmi — aniq va katta ko'rinishda
-function paymentNote(order: AdminOrder): { text: string; color: string } {
+function paymentNote(order: AdminOrder): { text: string; color: string; kind: 'paid' | 'cash' | 'pending' } {
   const method = order.payment_method || 'cash';
   const paid = order.payment_status === 'paid';
-  if (paid) return { text: "✅ To'langan — pul olmang", color: '#10B981' };
-  if (method === 'cash') return { text: `💵 Naqd oling: ${formatMoney(order.total)}`, color: '#F59E0B' };
-  return { text: "⏳ Karta to'lovi hali tasdiqlanmagan — pul olishdan oldin admin bilan bog'laning", color: '#EF4444' };
+  if (paid) return { text: "To'langan — pul olmang", color: '#10B981', kind: 'paid' };
+  if (method === 'cash') return { text: `Naqd oling: ${formatMoney(order.total)}`, color: '#F59E0B', kind: 'cash' };
+  return { text: "Karta to'lovi hali tasdiqlanmagan — pul olishdan oldin admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
 }
 
 function OrderCard({ order, onStatusChange, busy }: {
@@ -46,25 +47,35 @@ function OrderCard({ order, onStatusChange, busy }: {
       {(() => {
         const pn = paymentNote(order);
         return (
-          <div style={{ background: pn.color + '22', color: pn.color, padding: '8px 12px', borderRadius: 8, fontWeight: 700, marginBottom: 10 }}>
-            {pn.text}
+          <div style={{ background: pn.color + '22', color: pn.color, padding: '8px 12px', borderRadius: 8, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+            {pn.kind === 'paid' ? <CheckCircle2 size={16} aria-hidden="true" /> : pn.kind === 'cash' ? <Banknote size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />}
+            <span>{pn.text}</span>
           </div>
         );
       })()}
 
-      <div style={{ marginBottom: 4 }}>👤 {customerName}</div>
+      <div style={{ marginBottom: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <User size={15} aria-hidden="true" />
+        <span>{customerName}</span>
+      </div>
       {phone && (
         <div style={{ marginBottom: 4 }}>
-          <a href={`tel:${phone}`} style={{ color: 'var(--primary)' }}>☎️ {phone}</a>
+          <a href={`tel:${phone}`} style={{ color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Phone size={15} aria-hidden="true" />
+            <span>{phone}</span>
+          </a>
         </div>
       )}
       {order.delivery_address && (
-        <div style={{ marginBottom: 8 }}>📍 {order.delivery_address}</div>
+        <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <MapPin size={15} aria-hidden="true" />
+          <span>{order.delivery_address}</span>
+        </div>
       )}
 
       <div style={{ fontSize: '0.9rem', opacity: 0.85, marginBottom: 12 }}>
         {(order.items || []).map((it, i) => (
-          <div key={i}>{it.emoji || ''} {it.name || it.name_uz} × {it.qty}</div>
+          <div key={i}>{it.name || it.name_uz} × {it.qty}</div>
         ))}
       </div>
 
@@ -76,7 +87,8 @@ function OrderCard({ order, onStatusChange, busy }: {
             className="btn btn-primary"
             style={{ flex: 1, justifyContent: 'center' }}
           >
-            🚴 Yo'lga chiqdim
+            <Bike size={16} aria-hidden="true" />
+            <span>Yo&apos;lga chiqdim</span>
           </button>
         )}
         {order.status === 'delivering' && (
@@ -86,7 +98,8 @@ function OrderCard({ order, onStatusChange, busy }: {
             className="btn btn-primary"
             style={{ flex: 1, justifyContent: 'center', background: 'var(--success)' }}
           >
-            ✅ Yetkazdim
+            <CheckCircle2 size={16} aria-hidden="true" />
+            <span>Yetkazdim</span>
           </button>
         )}
       </div>
@@ -122,8 +135,8 @@ export default function CourierApp({ showToast, onLogout }: {
           playBeep();
           showToast(
             freshOrders.length === 1
-              ? `🔔 Sizga yangi buyurtma biriktirildi: #${freshOrders[0].id}`
-              : `🔔 Sizga ${freshOrders.length} ta yangi buyurtma biriktirildi!`,
+              ? `Sizga yangi buyurtma biriktirildi: #${freshOrders[0].id}`
+              : `Sizga ${freshOrders.length} ta yangi buyurtma biriktirildi!`,
             'success'
           );
         }
@@ -149,10 +162,10 @@ export default function CourierApp({ showToast, onLogout }: {
     setBusyId(id);
     try {
       await apiPost(`/api/courier/orders/${id}/status`, { status });
-      showToast(status === 'delivered' ? '✅ Yetkazildi deb belgilandi' : "🚴 Yo'lga chiqdingiz", 'success');
+      showToast(status === 'delivered' ? 'Yetkazildi deb belgilandi' : "Yo'lga chiqdingiz", 'success');
       await load();
     } catch {
-      showToast('❌ Holatni yangilab bo\'lmadi', 'error');
+      showToast("Holatni yangilab bo'lmadi", 'error');
     } finally {
       setBusyId(null);
     }
@@ -161,8 +174,14 @@ export default function CourierApp({ showToast, onLogout }: {
   return (
     <div style={{ height: '100vh', overflowY: 'auto', padding: 16, maxWidth: 480, margin: '0 auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <h1 style={{ fontSize: '1.3rem', margin: 0 }}>🛵 Mening yetkazib berishlarim</h1>
-        <button onClick={onLogout} className="btn btn-outline" style={{ padding: '0.4rem 0.8rem' }}>Chiqish</button>
+        <h1 style={{ fontSize: '1.3rem', margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Truck size={22} aria-hidden="true" />
+          <span>Mening yetkazib berishlarim</span>
+        </h1>
+        <button onClick={onLogout} className="btn btn-outline" style={{ padding: '0.4rem 0.8rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <LogOut size={15} aria-hidden="true" />
+          <span>Chiqish</span>
+        </button>
       </div>
 
       {orders === null && !loadError && <div style={{ textAlign: 'center', opacity: 0.6, padding: 40 }}>Yuklanmoqda...</div>}

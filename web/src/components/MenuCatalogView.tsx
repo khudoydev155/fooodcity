@@ -66,7 +66,7 @@ export function MenuCatalogView({
 
   return (
     <div className="space-y-8">
-      <section className="menu-filter-bar sticky top-0 z-30 space-y-4">
+      <section className="menu-filter-bar sticky top-16 z-30 space-y-4 border-b border-[var(--border)] py-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="relative flex-1">
             <Search

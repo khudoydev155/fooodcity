@@ -1,5 +1,62 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { Bell, Bike, Headset, Home, Info, Languages, Mail, Menu as MenuIcon, Moon, ShoppingCart, Store, Sun, Tag, Truck, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Award,
+  Banknote,
+  Bell,
+  Bike,
+  Briefcase,
+  Check,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Clock3,
+  Code2,
+  Coffee,
+  Coins,
+  Compass,
+  CreditCard,
+  Crown,
+  Flame,
+  Gift,
+  GraduationCap,
+  Headset,
+  Heart,
+  Home,
+  Info,
+  Instagram,
+  Languages,
+  Loader2,
+  Mail,
+  MapPin,
+  Menu as MenuIcon,
+  Moon,
+  Music,
+  Package,
+  PackageCheck,
+  Palette,
+  Pencil,
+  Phone,
+  RefreshCw,
+  Rocket,
+  Search,
+  Send,
+  Shield,
+  ShoppingBag,
+  ShoppingCart,
+  Smile,
+  Sparkles,
+  Star,
+  Store,
+  Sun,
+  Tag,
+  Truck,
+  User,
+  UtensilsCrossed,
+  X,
+  Zap,
+} from 'lucide-react';
 import { API_BASE, tg, supabaseClient, user, lang, strings, categoryGradients, DEFAULT_GRADIENT, DELIVERY_FEE, authHeaders, menuItemImageUrl } from './config';
 import { AVATARS, AVATAR_KEY, saveAvatar } from './avatars';
 import { t } from './i18n';
@@ -90,6 +147,32 @@ function readStoredWishlist(): string[] {
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
   } catch {
     return [];
+  }
+}
+
+function AvatarGlyph({ icon, size = 22 }: { icon: Avatar['icon']; size?: number }) {
+  const props = { size, strokeWidth: 2.2, color: '#FFFFFF', 'aria-hidden': true as const };
+  switch (icon) {
+    case 'flame': return <Flame {...props} />;
+    case 'briefcase': return <Briefcase {...props} />;
+    case 'chef': return <ChefHat {...props} />;
+    case 'code': return <Code2 {...props} />;
+    case 'coffee': return <Coffee {...props} />;
+    case 'music': return <Music {...props} />;
+    case 'search': return <Search {...props} />;
+    case 'rocket': return <Rocket {...props} />;
+    case 'crown': return <Crown {...props} />;
+    case 'sparkles': return <Sparkles {...props} />;
+    case 'award': return <Award {...props} />;
+    case 'heart': return <Heart {...props} />;
+    case 'palette': return <Palette {...props} />;
+    case 'star': return <Star {...props} />;
+    case 'zap': return <Zap {...props} />;
+    case 'compass': return <Compass {...props} />;
+    case 'graduation': return <GraduationCap {...props} />;
+    case 'smile': return <Smile {...props} />;
+    case 'shield': return <Shield {...props} />;
+    default: return <User {...props} />;
   }
 }
 
@@ -331,7 +414,7 @@ export default function App() {
           }
           return prev;
         });
-        showToast("Menyu yangilandi 🔄");
+        showToast("Menyu yangilandi");
       })
       .subscribe();
     return () => { supabaseClient.removeChannel(channel); };
@@ -408,7 +491,7 @@ export default function App() {
         next = prev.filter(x => x !== id);
       } else {
         next = [...prev, id];
-        showToast("Saqlandi ❤️");
+        showToast("Saqlandi");
       }
       localStorage.setItem('wishlist', JSON.stringify(next));
       return next;
@@ -457,43 +540,43 @@ export default function App() {
           discount_value: data.coupon?.discount_value || 0,
           discount: data.discount
         });
-        setCouponMsg({ text: `✅ Kupon qabul qilindi! (-${data.discount?.toLocaleString()} so'm)`, color: '#00C853' });
+        setCouponMsg({ text: `Kupon qabul qilindi! (-${data.discount?.toLocaleString()} so'm)`, color: '#16794B' });
         tg.HapticFeedback.notificationOccurred('success');
       } else {
         setAppliedCoupon(null);
-        setCouponMsg({ text: `❌ ${data.error || 'Kupon yaroqsiz'}`, color: '#E8001C' });
+        setCouponMsg({ text: data.error || 'Kupon yaroqsiz', color: '#D9262C' });
         tg.HapticFeedback.notificationOccurred('error');
       }
     } catch (e) {
       console.error('Coupon error:', e);
-      setCouponMsg({ text: '❌ Xatolik yuz berdi', color: '' });
+      setCouponMsg({ text: 'Xatolik yuz berdi', color: '' });
     }
   }
 
   // LOCATION
   async function onLocationSuccess(latitude: number, longitude: number): Promise<void> {
     geo.current = { lat: latitude, lon: longitude };
-    setAddress("📍 Manzil aniqlanmoqda...");
+    setAddress("Manzil aniqlanmoqda...");
     setAddressDisabled(true);
     const addr = await reverseGeocode(latitude, longitude);
     setAddressDisabled(false);
     if (addr) {
       setAddress(addr);
-      showToast("✅ Manzil aniqlandi!");
+      showToast("Manzil aniqlandi");
     } else {
       setAddress(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
-      showToast("📍 Joylashuv olindi!");
+      showToast("Joylashuv olindi");
     }
   }
 
   function showLocationFallback(): void {
     if (navigator.geolocation) {
-      showToast("📍 Joylashuv aniqlanmoqda...");
+      showToast("Joylashuv aniqlanmoqda...");
       navigator.geolocation.getCurrentPosition(
         async (pos) => { await onLocationSuccess(pos.coords.latitude, pos.coords.longitude); },
         () => {
           tg.showPopup({
-            title: "📍 Manzil kiriting",
+            title: "Manzil kiriting",
             message: "Joylashuvni avtomatik ololmadik. Qo'lda kiriting.",
             buttons: [{ type: 'ok', text: 'Tushunarli' }]
           });
@@ -570,7 +653,7 @@ export default function App() {
 
     if (!cleanPhone) {
       setPhoneError(t('phoneRequiredError', lang));
-      showToast("❌ " + t('phoneRequiredError', lang));
+      showToast(t('phoneRequiredError', lang));
       const el = document.getElementById('phone-input');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el?.focus();
@@ -588,7 +671,7 @@ export default function App() {
       name_en: c.item.name_en || '',
       qty: Math.trunc(c.qty) || 1,
       price: Math.trunc(c.item.price) || 0,
-      emoji: c.item.emoji || '🍽',
+      emoji: c.item.emoji || '',
       image_url: c.item.image_url || null,
       category_id: c.item.category_id || null
     }));
@@ -651,7 +734,7 @@ export default function App() {
       if (response.status === 403) {
         const result: { error?: string } = await response.json();
         tg.showPopup({
-          title: "⚠️ Xizmat vaqtincha to'xtatilgan",
+          title: "Xizmat vaqtincha to'xtatilgan",
           message: result.error || "Bot hozirda faol emas. Iltimos keyinroq urinib ko'ring.",
           buttons: [{ type: 'ok', text: 'Tushunarli' }]
         });
@@ -667,7 +750,7 @@ export default function App() {
         setOrdering(false);
         const pUrl = result.payment_url || null;
         showSuccessPage(result.order.id, result.order.points_earned || 0, pUrl);
-        showToast("✅ Buyurtma qabul qilindi!");
+        showToast("Buyurtma qabul qilindi!");
         if (pUrl && (paymentMethod === 'click' || paymentMethod === 'payme')) {
           setTimeout(() => openPaymentUrl(pUrl), 500);
         }
@@ -688,7 +771,7 @@ export default function App() {
 
   function showSuccessPage(orderNum: string, pointsEarned = 0, initialPaymentUrl: string | null = null): void {
     setSuccessOrderNum('#' + orderNum);
-    setSuccessPoints(pointsEarned > 0 ? '🎁 +' + pointsEarned + ' ball oldingiz!' : null);
+    setSuccessPoints(pointsEarned > 0 ? `+${pointsEarned} ball oldingiz` : null);
     setPage('success');
     window.scrollTo(0, 0);
     setTimeout(() => {
@@ -772,11 +855,11 @@ export default function App() {
         body: JSON.stringify({ rating })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      showToast("⭐ Bahoyingiz uchun rahmat!");
+      showToast("Bahoyingiz uchun rahmat!");
       setShowRating(false);
     } catch (e) {
       console.error('Rate error:', e);
-      showToast("❌ Bahoni yuborib bo'lmadi, qayta urinib ko'ring");
+      showToast("Bahoni yuborib bo'lmadi, qayta urinib ko'ring");
     }
   }
 
@@ -812,7 +895,7 @@ export default function App() {
       if (response.status === 409) throw new Error(t('cancelNotAllowed', lang));
       if (!response.ok || !result.success) throw new Error(result.error || t('loadFailed', lang));
       setCancelOrderId(null);
-      showToast(`✅ ${t('cancelSuccess', lang)}`);
+      showToast(t('cancelSuccess', lang));
       await fetchOrders();
       loadProfile();
     } catch (error) {
@@ -878,7 +961,7 @@ export default function App() {
     setAvatarId(id);
     tg.HapticFeedback.selectionChanged();
     setTimeout(() => setAvatarModalOpen(false), 500);
-    showToast('✅ Avatar saqlandi!');
+    showToast('Avatar saqlandi');
   }
 
   // FILTERED MENU
@@ -895,12 +978,12 @@ export default function App() {
     : user.first_name;
 
   const trackingSteps: OrderStatus[] = ['new', 'confirmed', 'cooking', 'delivering', 'delivered'];
-  const stepLabels: Record<string, { icon: string; label: string; time: string }> = {
-    new: { icon: '🆕', label: 'Qabul qilindi', time: '' },
-    confirmed: { icon: '✅', label: 'Tasdiqlandi', time: '' },
-    cooking: { icon: '👨‍🍳', label: 'Tayyorlanmoqda', time: '~25 daqiqa' },
-    delivering: { icon: '🛵', label: "Yo'lda", time: '~10-15 daqiqa' },
-    delivered: { icon: '🎉', label: 'Yetkazildi', time: '' }
+  const stepLabels: Record<string, { icon: React.ReactNode; label: string; time: string }> = {
+    new: { icon: <Clock size={18} color="#fff" aria-hidden="true" />, label: 'Qabul qilindi', time: '' },
+    confirmed: { icon: <CheckCircle2 size={18} color="#fff" aria-hidden="true" />, label: 'Tasdiqlandi', time: '' },
+    cooking: { icon: <ChefHat size={18} color="#fff" aria-hidden="true" />, label: 'Tayyorlanmoqda', time: '~25 daqiqa' },
+    delivering: { icon: <Bike size={18} color="#fff" aria-hidden="true" />, label: "Yo'lda", time: '~10-15 daqiqa' },
+    delivered: { icon: <PackageCheck size={18} color="#fff" aria-hidden="true" />, label: 'Yetkazildi', time: '' }
   };
   const currentStepIdx = trackingStatus ? trackingSteps.indexOf(trackingStatus) : -1;
   const stories = promotions.filter(promotion => promotion.kind === 'story');
@@ -953,12 +1036,12 @@ export default function App() {
   }, [selectedProduct, selectedStoryIndex, showMenuDrawer]);
 
   const orderStatusMap: Record<string, { label: string; color: string }> = {
-    'new': { label: `🆕 ${t('statusNew', lang)}`, color: '#FFB800' },
-    'confirmed': { label: `✅ ${t('statusConfirmed', lang)}`, color: '#00C853' },
-    'cooking': { label: `👨‍🍳 ${t('statusCooking', lang)}`, color: '#FF6B00' },
-    'delivering': { label: `🛵 ${t('statusDelivering', lang)}`, color: '#2196F3' },
-    'delivered': { label: `✅ ${t('statusDelivered', lang)}`, color: '#00C853' },
-    'cancelled': { label: `❌ ${t('statusCancelled', lang)}`, color: '#E8001C' }
+    'new': { label: t('statusNew', lang), color: '#F4A900' },
+    'confirmed': { label: t('statusConfirmed', lang), color: '#16794B' },
+    'cooking': { label: t('statusCooking', lang), color: '#D94E1F' },
+    'delivering': { label: t('statusDelivering', lang), color: '#2563EB' },
+    'delivered': { label: t('statusDelivered', lang), color: '#16794B' },
+    'cancelled': { label: t('statusCancelled', lang), color: '#D9262C' }
   };
 
   function renderCardAction(i: MenuItem) {
@@ -982,8 +1065,13 @@ export default function App() {
     <>
       {splashVisible && (
         <div id="splash" style={{ opacity: splashFading ? 0 : 1 }}>
-          <div className="splash-logo">🍔 FOOOD CITY</div>
-          <div className="splash-tagline">Mazali ovqat — bir tugmada</div>
+          <img
+            src="/images/gusto-logo.webp"
+            alt="GUSTO BY EGO — Street Food"
+            style={{ width: 112, height: 112, borderRadius: 24, objectFit: 'contain', background: '#FFFFFF', padding: 6, marginBottom: 14, boxShadow: '0 10px 28px rgba(22,18,17,0.12)' }}
+          />
+          <div className="splash-logo">GUSTO</div>
+          <div className="splash-tagline">BY EGO • STREET FOOD</div>
           <div className="loader"><div className="dot"></div><div className="dot"></div><div className="dot"></div></div>
         </div>
       )}
@@ -1038,9 +1126,16 @@ export default function App() {
               <button className="header-profile-btn" type="button" onClick={() => nav('profile')} aria-label="Profilni ochish">
                 {telegramPhoto
                   ? <img src={telegramPhoto} alt="" referrerPolicy="no-referrer" />
-                  : <span className="header-avatar-emoji" aria-hidden="true">{avatar.emoji}</span>}
+                  : <span className="header-avatar-emoji" style={{ background: avatar.bg, width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%' }}><AvatarGlyph icon={avatar.icon} size={18} /></span>}
               </button>
-              <div className="brand">🍔 FOOOD CITY</div>
+              <div className="brand" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                  <rect width="32" height="32" rx="8" fill="#161211" />
+                  <path d="M16.2 4.5C17.4 8.3 20.5 10.2 21.1 14C21.6 17.3 19.7 20.4 16.3 21.2C12.7 20.5 10.7 17.5 11.2 14C11.5 12.2 12.4 10.7 13.3 9.6C13.1 11.2 13.8 12.5 14.9 12.9C14.4 10.2 15 6.9 16.2 4.5Z" fill="#D9262C" />
+                  <path d="M7.5 23.5H24.5C23.2 26.5 19.9 28.2 16 28.2C12.1 28.2 8.8 26.5 7.5 23.5Z" fill="#A60D12" />
+                </svg>
+                <span>GUSTO</span>
+              </div>
             </div>
             <div className="header-actions">
               <button className={`cart-icon-btn${cartBump ? ' bump' : ''}`} type="button" onClick={() => nav('cart')} aria-label={`Savatchani ochish${cartCount > 0 ? `, ${cartCount} mahsulot` : ''}`}>
@@ -1069,8 +1164,8 @@ export default function App() {
           </section>
         )}
 
-        <section className="hero-banner" aria-label="Aksiyalar">
-          {visibleBanner ? (
+        {visibleBanner ? (
+          <section className="hero-banner" aria-label="Aksiyalar">
             <button key={visibleBanner.id} className={`hero-banner-image slide-${bannerDirection}`}
               onTouchStart={event => { bannerTouchStart.current = event.changedTouches[0]?.clientX ?? null; }}
               onTouchEnd={event => {
@@ -1097,25 +1192,20 @@ export default function App() {
                 </span>
               )}
             </button>
-          ) : (
-            <div className="hero-banner-fallback">
-              <div><span>BUGUNGI TANLOV</span><strong>Ta’mi yodda qoladigan<br />lahzalar shu yerdan boshlanadi</strong></div>
-              <span className="fallback-emoji">🍔</span>
-            </div>
-          )}
-          {banners.length > 1 && (
-            <div className="banner-dots" aria-label="Banner tanlash">
-              {banners.map((banner, index) => (
-                <button key={banner.id} className={index === activeBannerIndex % banners.length ? 'active' : ''}
-                  onClick={() => changeBanner(index, index > activeBannerIndex ? 'next' : 'previous')}
-                  aria-label={`${index + 1}-banner`} aria-current={index === activeBannerIndex % banners.length ? 'true' : undefined} />
-              ))}
-            </div>
-          )}
-        </section>
+            {banners.length > 1 && (
+              <div className="banner-dots" aria-label="Banner tanlash">
+                {banners.map((banner, index) => (
+                  <button key={banner.id} className={index === activeBannerIndex % banners.length ? 'active' : ''}
+                    onClick={() => changeBanner(index, index > activeBannerIndex ? 'next' : 'previous')}
+                    aria-label={`${index + 1}-banner`} aria-current={index === activeBannerIndex % banners.length ? 'true' : undefined} />
+                ))}
+              </div>
+            )}
+          </section>
+        ) : null}
 
-        <div className="search-container">
-          <span className="search-icon">🔍</span>
+        <div className="search-container" style={stories.length > 0 && !visibleBanner ? { marginTop: 8 } : undefined}>
+          <span className="search-icon" aria-hidden="true"><Search size={17} /></span>
           <input type="text" className="search-bar" placeholder={strings[lang].search}
             value={search} onChange={e => setSearch(e.target.value)} />
         </div>
@@ -1124,7 +1214,7 @@ export default function App() {
           <div className={`tab${currentCat === 'all' ? ' active' : ''}`} onClick={() => setCat('all')}>{t('allCategories', lang)}</div>
           {categories.map(c => (
             <div key={c.id} className={`tab${currentCat === c.id ? ' active' : ''}`} onClick={() => setCat(c.id)}>
-              {c.emoji || ''} {(c[`name_${lang}`] as string | undefined) || c.name_uz}
+              {(c[`name_${lang}`] as string | undefined) || c.name_uz}
             </div>
           ))}
         </div>
@@ -1149,13 +1239,19 @@ export default function App() {
                 <div className="card-top">
                   {i.image_url
                     ? <img src={i.image_url} className="card-img" alt="" loading="lazy" />
-                    : <div className="card-placeholder" style={{ background: gradFor(i) }}>{i.emoji || '🍔'}</div>}
-                  {i.badge && <div className="card-badge">{i.badge}</div>}
+                    : <div className="card-placeholder" style={{ background: gradFor(i) }}><UtensilsCrossed size={34} color="#fff" aria-hidden="true" /></div>}
+                  {i.badge && <div className="card-badge">{i.badge.replace(/\p{Extended_Pictographic}/gu, '').trim() || i.badge}</div>}
                 </div>
               </button>
               <button className="card-fav" aria-label={wishlist.includes(i.id) ? 'Saqlanganlardan olib tashlash' : 'Saqlanganlarga qo‘shish'}
                 onClick={event => { event.stopPropagation(); toggleFav(i.id); }}>
-                {wishlist.includes(i.id) ? '❤️' : '🤍'}
+                <Heart
+                  size={17}
+                  strokeWidth={2.2}
+                  fill={wishlist.includes(i.id) ? 'var(--primary)' : 'none'}
+                  color={wishlist.includes(i.id) ? 'var(--primary)' : '#FFFFFF'}
+                  aria-hidden="true"
+                />
               </button>
               <div className="card-body">
                 <button className="card-info" onClick={() => setSelectedProduct(i)} aria-label={`${nameFor(i)} tafsilotlarini ochish`}>
@@ -1177,19 +1273,26 @@ export default function App() {
       <div id="page-cart" className={`page${page === 'cart' ? ' active' : ''}`} style={{ paddingBottom: 160 }}>
         <div className="header" style={{ marginBottom: 20, paddingBottom: 20 }}>
           <div className="header-top">
-            <div className="brand" onClick={() => nav('menu')} style={{ cursor: 'pointer' }}>← 🛒 {t('cartTitle', lang)}</div>
+            <div className="brand" onClick={() => nav('menu')} style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+              <ArrowLeft size={20} aria-hidden="true" />
+              <ShoppingBag size={20} aria-hidden="true" />
+              <span>{t('cartTitle', lang)}</span>
+            </div>
           </div>
         </div>
 
         <FulfillmentSelector mode={fulfillmentMode} onChange={setFulfillmentMode} variant="cart" />
         <div className="cart-list">
           {cartValues.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '80px 20px', color: 'var(--text2)', fontWeight: 700 }}>{t('emptyCart', lang)} 🛒</div>
+            <div style={{ textAlign: 'center', padding: '72px 20px', color: 'var(--text2)', fontWeight: 700, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <ShoppingBag size={40} strokeWidth={1.6} aria-hidden="true" />
+              <span>{t('emptyCart', lang)}</span>
+            </div>
           ) : cartValues.map(c => (
             <div className="cart-item" key={c.item.id}>
               {c.item.image_url
                 ? <img src={c.item.image_url} className="cart-item-img" alt="" />
-                : <div className="cart-item-placeholder" style={{ background: gradFor(c.item) }}>{c.item.emoji || '🍔'}</div>}
+                : <div className="cart-item-placeholder" style={{ background: gradFor(c.item) }}><UtensilsCrossed size={24} color="#fff" aria-hidden="true" /></div>}
               <div className="cart-item-info">
                 <div className="cart-item-title">{nameFor(c.item)}</div>
                 <div className="cart-item-price">{c.item.price.toLocaleString()} so'm</div>
@@ -1215,8 +1318,11 @@ export default function App() {
             <p style={{ fontSize: 12, marginTop: -15, marginBottom: 15, color: couponMsg.color || undefined }}>{couponMsg.text}</p>
 
             {userPoints > 0 && (
-              <div style={{ background: 'rgba(255,184,0,0.1)', padding: 12, borderRadius: 16, marginBottom: 20 }}>
-                <p style={{ fontSize: 14, marginBottom: 8 }}>💎 {t('balance', lang)}: <span>{userPoints}</span> {t('pointsLabel', lang)}</p>
+              <div style={{ background: 'rgba(244,169,0,0.12)', border: '1px solid rgba(244,169,0,0.28)', padding: 12, borderRadius: 16, marginBottom: 20 }}>
+                <p style={{ fontSize: 14, marginBottom: 8, display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
+                  <Coins size={16} color="var(--accent-text)" aria-hidden="true" />
+                  <span>{t('balance', lang)}: {userPoints} {t('pointsLabel', lang)}</span>
+                </p>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, fontWeight: 700 }}>
                   <input type="checkbox" checked={usePoints} onChange={e => setUsePoints(e.target.checked)} /> {t('redeemPoints', lang)}
                 </label>
@@ -1224,9 +1330,12 @@ export default function App() {
             )}
 
             <div className="phone-section">
-              <div className="address-label">📞 {t('contactPhone', lang)} *</div>
+              <div className="address-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Phone size={14} aria-hidden="true" />
+                <span>{t('contactPhone', lang)} *</span>
+              </div>
               <div className="phone-input-wrapper">
-                <span className="phone-flag-prefix">🇺🇿</span>
+                <span className="phone-flag-prefix" style={{ fontSize: 12, fontWeight: 900, letterSpacing: '0.04em', color: 'var(--text2)' }}>UZ</span>
                 <input
                   id="phone-input"
                   type="tel"
@@ -1247,8 +1356,14 @@ export default function App() {
 
             {fulfillmentMode === 'delivery' ? (
               <div className="address-section">
-                <div className="address-label">📍 {t('deliveryAddress', lang)} *</div>
-                <button className="btn-location" onClick={requestLocation}>{t('shareLocation', lang)}</button>
+                <div className="address-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <MapPin size={14} aria-hidden="true" />
+                  <span>{t('deliveryAddress', lang)} *</span>
+                </div>
+                <button className="btn-location" onClick={requestLocation} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+                  <MapPin size={16} aria-hidden="true" />
+                  <span>{t('shareLocation', lang)}</span>
+                </button>
                 <input type="text" id="address-input" className="promo-input" placeholder={t('addressPlaceholder', lang)}
                   value={address} disabled={addressDisabled} onChange={e => setAddress(e.target.value)} />
               </div>
@@ -1257,13 +1372,16 @@ export default function App() {
             )}
 
             <div className="payment-section">
-              <div className="address-label">💳 {t('paymentMethod', lang)}</div>
+              <div className="address-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <CreditCard size={14} aria-hidden="true" />
+                <span>{t('paymentMethod', lang)}</span>
+              </div>
               <div className="payment-options">
                 {availablePaymentMethods.click && (
                   <button type="button"
                     className={`payment-option click-opt${paymentMethod === 'click' ? ' active' : ''}`}
                     onClick={() => setPaymentMethod('click')}>
-                    <span className="payment-option-check">✓</span>
+                    <span className="payment-option-check"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
                     <span className="payment-option-icon">
                       <ClickLogo size={36} />
                     </span>
@@ -1275,7 +1393,7 @@ export default function App() {
                   <button type="button"
                     className={`payment-option payme-opt${paymentMethod === 'payme' ? ' active' : ''}`}
                     onClick={() => setPaymentMethod('payme')}>
-                    <span className="payment-option-check">✓</span>
+                    <span className="payment-option-check"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
                     <span className="payment-option-icon">
                       <PaymeLogo size={36} />
                     </span>
@@ -1286,7 +1404,7 @@ export default function App() {
                 <button type="button"
                   className={`payment-option cash-opt${paymentMethod === 'cash' ? ' active' : ''}`}
                   onClick={() => setPaymentMethod('cash')}>
-                  <span className="payment-option-check">✓</span>
+                  <span className="payment-option-check"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
                   <span className="payment-option-icon">
                     <CashLogo size={36} />
                   </span>
@@ -1295,8 +1413,9 @@ export default function App() {
                 </button>
               </div>
               {(paymentMethod === 'click' || paymentMethod === 'payme') && (
-                <div style={{ marginTop: 10, padding: '10px 14px', borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', fontSize: 12, color: 'var(--text2)' }}>
-                  ⚡ {paymentMethod === 'click' ? 'Click' : 'Payme'} orqali 1-click tezkor to'lov. Chek yuklash talab etilmaydi!
+                <div style={{ marginTop: 10, padding: '10px 14px', borderRadius: 12, background: 'var(--chip-bg)', border: '1px solid var(--border)', fontSize: 12, color: 'var(--text2)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Zap size={14} color="var(--primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
+                  <span>{paymentMethod === 'click' ? 'Click' : 'Payme'} orqali 1-click tezkor to'lov. Chek yuklash talab etilmaydi!</span>
                 </div>
               )}
             </div>
@@ -1330,26 +1449,36 @@ export default function App() {
       <div id="page-orders" className={`page${page === 'orders' ? ' active' : ''}`}>
         <h2 className="page-heading">{t('ordersTitle', lang)}</h2>
         <div id="orders-list">
-          {orders === null && <div className="orders-message">⏳ {t('loading', lang)}</div>}
-          {orders === 'no-auth' && <div className="orders-message">⚠️ {t('telegramLogin', lang)}</div>}
+          {orders === null && (
+            <div className="orders-message" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <Loader2 size={28} color="var(--primary)" aria-hidden="true" />
+              <span>{t('loading', lang)}</span>
+            </div>
+          )}
+          {orders === 'no-auth' && (
+            <div className="orders-message" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <AlertTriangle size={32} color="var(--accent-text)" aria-hidden="true" />
+              <span>{t('telegramLogin', lang)}</span>
+            </div>
+          )}
           {orders === 'error' && (
-            <div className="orders-message">
-              <div style={{ fontSize: 48, marginBottom: 12 }}>📦</div>
+            <div className="orders-message" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <Package size={44} strokeWidth={1.6} color="var(--text2)" aria-hidden="true" />
               <div className="orders-error">{t('loadFailed', lang)}</div>
-              <button onClick={fetchOrders}
-                className="orders-retry">
-                🔄 {t('retry', lang)}
+              <button onClick={fetchOrders} className="orders-retry" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <RefreshCw size={15} aria-hidden="true" />
+                <span>{t('retry', lang)}</span>
               </button>
             </div>
           )}
           {Array.isArray(orders) && orders.length === 0 && (
-            <div className="orders-message empty-orders">
-              <div style={{ fontSize: 64, marginBottom: 16 }}>📦</div>
+            <div className="orders-message empty-orders" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <Package size={52} strokeWidth={1.5} color="var(--text2)" aria-hidden="true" />
               <div className="empty-orders-title">{t('noOrders', lang)}</div>
               <div>{t('firstOrder', lang)}</div>
-              <button onClick={() => nav('menu')}
-                className="orders-retry">
-                🍔 {t('menuCta', lang)}
+              <button onClick={() => nav('menu')} className="orders-retry" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <UtensilsCrossed size={15} aria-hidden="true" />
+                <span>{t('menuCta', lang)}</span>
               </button>
             </div>
           )}
@@ -1389,7 +1518,10 @@ export default function App() {
 
       {/* WISHLIST PAGE */}
       <div id="page-wishlist" className={`page${page === 'wishlist' ? ' active' : ''}`}>
-        <h2 className="page-heading">❤️ {t('wishlistTitle', lang)}</h2>
+        <h2 className="page-heading" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Heart size={22} color="var(--primary)" fill="var(--primary)" aria-hidden="true" />
+          <span>{t('wishlistTitle', lang)}</span>
+        </h2>
         <div className="menu-grid">
           {menuItems.filter(i => wishlist.includes(i.id)).length === 0 && (
             <p style={{ gridColumn: '1/-1', textAlign: 'center', padding: 40, color: 'var(--text2)' }}>{t('emptyWishlist', lang)}</p>
@@ -1399,7 +1531,7 @@ export default function App() {
               <div className="card-top" style={{ height: 100 }}>
                 {i.image_url
                   ? <img src={i.image_url} className="card-img" alt="" />
-                  : <div className="card-placeholder" style={{ background: gradFor(i) }}>{i.emoji || '🍔'}</div>}
+                  : <div className="card-placeholder" style={{ background: gradFor(i) }}><UtensilsCrossed size={28} color="#fff" aria-hidden="true" /></div>}
               </div>
               <div className="card-body">
                 <div className="card-title">{nameFor(i)}</div>
@@ -1414,11 +1546,13 @@ export default function App() {
       <div id="page-profile" className={`page${page === 'profile' ? ' active' : ''}`}>
         <div style={{ textAlign: 'center', padding: '20px 0 12px' }}>
           <div id="profile-avatar-display" onClick={() => setAvatarModalOpen(true)}
-            style={{ width: 90, height: 90, borderRadius: '50%', margin: '0 auto 12px', cursor: 'pointer', position: 'relative', background: avatar.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 44, boxShadow: '0 4px 20px rgba(255,107,0,0.3)', border: '3px solid rgba(255,107,0,0.5)', transition: 'transform 0.2s' }}>
+            style={{ width: 90, height: 90, borderRadius: '50%', margin: '0 auto 12px', cursor: 'pointer', position: 'relative', background: avatar.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 22px rgba(166,13,18,0.28)', border: '3px solid var(--primary)', transition: 'transform 0.2s' }}>
             {telegramPhoto
               ? <img className="telegram-profile-photo" src={telegramPhoto} alt={`${fullName} profili`} referrerPolicy="no-referrer" />
-              : <span className="avatar-emoji">{avatar.emoji}</span>}
-            <div style={{ position: 'absolute', bottom: 2, right: 2, width: 24, height: 24, borderRadius: '50%', background: '#FF6B00', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, color: '#fff' }}>✏️</div>
+              : <AvatarGlyph icon={avatar.icon} size={38} />}
+            <div style={{ position: 'absolute', bottom: 0, right: 0, width: 26, height: 26, borderRadius: '50%', background: 'var(--primary)', border: '2px solid var(--bg)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
+              <Pencil size={12} aria-hidden="true" />
+            </div>
           </div>
           <div style={{ fontSize: 20, fontWeight: 800, color: 'var(--text)' }}>{fullName}</div>
           <div style={{ color: 'var(--accent-text)', fontSize: 14, marginTop: 2 }}>{telegramUser?.username ? '@' + telegramUser.username : ''}</div>
@@ -1442,13 +1576,16 @@ export default function App() {
               <div style={{ fontSize: 18, fontWeight: 900, color: 'var(--text)' }}>{profile.spent.toLocaleString()} so'm</div>
             </div>
           </div>
-          <p style={{ marginTop: 16, color: 'var(--accent-text)', fontWeight: 800, textAlign: 'center' }}>💎 {profile.points} {t('pointsLabel', lang)}</p>
+          <p style={{ marginTop: 16, color: 'var(--accent-text)', fontWeight: 800, textAlign: 'center', display: 'inline-flex', width: '100%', justifyContent: 'center', alignItems: 'center', gap: 6 }}>
+            <Coins size={16} aria-hidden="true" />
+            <span>{profile.points} {t('pointsLabel', lang)}</span>
+          </p>
           <div style={{ height: 1, background: 'var(--border)', margin: '20px 0' }}></div>
           <p style={{ fontWeight: 700, marginBottom: 12, color: 'var(--text)' }}>{t('selectLanguage', lang)}:</p>
           <select className="promo-input" style={{ width: '100%' }} defaultValue={lang} onChange={changeLang}>
-            <option value="uz">🇺🇿 O'zbekcha</option>
-            <option value="ru">🇷🇺 Русский</option>
-            <option value="en">🇬🇧 English</option>
+            <option value="uz">O&apos;zbekcha</option>
+            <option value="ru">Русский</option>
+            <option value="en">English</option>
           </select>
           <div className="theme-setting">
             <div>
@@ -1467,19 +1604,28 @@ export default function App() {
       {/* SUCCESS PAGE */}
       {page === 'success' && (
         <div id="page-success" className="page active" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '80vh', textAlign: 'center', padding: 32 }}>
-          <div style={{ width: 100, height: 100, borderRadius: '50%', background: 'linear-gradient(135deg, #00C853, #00E676)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 48, marginBottom: 24, animation: 'successPop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)' }}>
-            ✅
+          <div style={{ width: 92, height: 92, borderRadius: '50%', background: 'linear-gradient(135deg, #16794B, #22A06B)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 24, animation: 'successPop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)' }}>
+            <CheckCircle2 size={44} color="#FFFFFF" aria-hidden="true" />
           </div>
-          <h2 style={{ fontSize: 24, fontWeight: 800, color: '#fff', marginBottom: 8 }}>Buyurtma qabul qilindi!</h2>
-          <p style={{ color: '#FFD4A3', fontSize: 15, marginBottom: 20 }}>Tez orada tayyorlab yetkazamiz 🚀</p>
-          <div style={{ background: 'linear-gradient(135deg, #FFB800, #FF6B00)', borderRadius: 50, padding: '10px 28px', fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 16 }}>{successOrderNum}</div>
-          <div style={{ background: '#2D1500', borderRadius: 12, padding: '12px 24px', marginBottom: 32, border: '1px solid rgba(255,107,0,0.3)' }}>
-            <span style={{ fontSize: 28 }}>⏱</span>
-            <span style={{ color: '#FFD4A3', fontSize: 15, marginLeft: 8 }}>30-45 daqiqa</span>
+          <h2 style={{ fontSize: 24, fontWeight: 800, color: 'var(--text)', marginBottom: 8 }}>Buyurtma qabul qilindi!</h2>
+          <p style={{ color: 'var(--text2)', fontSize: 15, marginBottom: 20 }}>Tez orada tayyorlab yetkazamiz</p>
+          <div style={{ background: 'var(--gradient)', borderRadius: 50, padding: '10px 28px', fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 16 }}>{successOrderNum}</div>
+          <div style={{ background: 'var(--card-bg)', borderRadius: 12, padding: '12px 24px', marginBottom: 24, border: '1px solid var(--border)', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+            <Clock size={20} color="var(--primary)" aria-hidden="true" />
+            <span style={{ color: 'var(--text)', fontSize: 15, fontWeight: 700 }}>30-45 daqiqa</span>
           </div>
-          <div style={{ color: '#FFB800', fontSize: 14, marginBottom: 32 }}>{successPoints || '🎁 Ballar hisoblanmoqda...'}</div>
-          <button onClick={() => nav('orders')} style={{ width: '100%', padding: 16, borderRadius: 16, border: 'none', background: 'linear-gradient(135deg,#E8001C,#FF6B00)', color: '#fff', fontSize: 16, fontWeight: 800, marginBottom: 12, cursor: 'pointer' }}>📦 Buyurtmamni ko'rish</button>
-          <button onClick={() => nav('menu')} style={{ width: '100%', padding: 16, borderRadius: 16, background: '#2D1500', color: '#FFD4A3', border: '1px solid rgba(255,107,0,0.3)', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}>🏠 Bosh sahifaga qaytish</button>
+          <div style={{ color: 'var(--accent-text)', fontSize: 14, fontWeight: 700, marginBottom: 28, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <Gift size={16} aria-hidden="true" />
+            <span>{successPoints || 'Ballar hisoblanmoqda...'}</span>
+          </div>
+          <button onClick={() => nav('orders')} style={{ width: '100%', padding: 16, borderRadius: 16, border: 'none', background: 'var(--gradient)', color: '#fff', fontSize: 16, fontWeight: 800, marginBottom: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Package size={18} aria-hidden="true" />
+            <span>Buyurtmamni ko&apos;rish</span>
+          </button>
+          <button onClick={() => nav('menu')} style={{ width: '100%', padding: 16, borderRadius: 16, background: 'var(--card-bg)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: 16, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Home size={18} aria-hidden="true" />
+            <span>Bosh sahifaga qaytish</span>
+          </button>
         </div>
       )}
 
@@ -1488,31 +1634,36 @@ export default function App() {
         <div id="page-tracking" className="page tracking-page active">
           <div className="tracking-header">
             <button type="button" className="tracking-back-button" aria-label="Buyurtmalarga qaytish" onClick={() => nav('orders')}>
-              ←
+              <ArrowLeft size={18} aria-hidden="true" />
             </button>
             <h2 className="tracking-title">Buyurtma holati</h2>
           </div>
 
-          <div style={{ background: '#2D1500', borderRadius: 16, padding: 16, marginBottom: 16 }}>
-            <div style={{ color: '#FFD4A3', fontSize: 13 }}>Buyurtma raqami</div>
-            <div style={{ color: '#FFB800', fontSize: 22, fontWeight: 800 }}>#{trackingId}</div>
-            <div>{trackingStatus === 'cancelled' && <span style={{ color: '#E8001C', fontWeight: 700 }}>❌ Bekor qilindi</span>}</div>
+          <div className="card" style={{ borderRadius: 16, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
+            <div style={{ color: 'var(--text2)', fontSize: 13 }}>Buyurtma raqami</div>
+            <div style={{ color: 'var(--primary)', fontSize: 22, fontWeight: 800 }}>#{trackingId}</div>
+            <div>{trackingStatus === 'cancelled' && <span style={{ color: '#D9262C', fontWeight: 700 }}>Bekor qilindi</span>}</div>
           </div>
 
           {trackingPayment && trackingStatus !== 'cancelled' && (
-            <div style={{ background: '#2D1500', borderRadius: 16, padding: 16, marginBottom: 16 }}>
-              <div style={{ color: '#FFD4A3', fontSize: 13, marginBottom: 6 }}>💳 To'lov</div>
+            <div className="card" style={{ borderRadius: 16, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
+              <div style={{ color: 'var(--text2)', fontSize: 13, marginBottom: 6, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <CreditCard size={14} aria-hidden="true" />
+                <span>To&apos;lov</span>
+              </div>
               {trackingPayment.method === 'cash' ? (
-                <div style={{ color: '#fff', fontWeight: 700 }}>
-                  💵 Naqd pul — {trackingPayment.total.toLocaleString()} so'm yetkazilganda kuryerga beriladi
+                <div style={{ color: 'var(--text)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Banknote size={18} color="var(--success)" aria-hidden="true" />
+                  <span>Naqd pul — {trackingPayment.total.toLocaleString()} so&apos;m yetkazilganda kuryerga beriladi</span>
                 </div>
               ) : trackingPayment.status === 'paid' ? (
                 <div className="payment-status-box paid">
-                  <div style={{ color: '#00C853', fontWeight: 800, fontSize: 16 }}>
-                    ✅ To'lov qabul qilindi {trackingPayment.method === 'click' ? '(Click)' : trackingPayment.method === 'payme' ? '(Payme)' : ''}
+                  <div style={{ color: '#16794B', fontWeight: 800, fontSize: 16, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <CheckCircle2 size={18} aria-hidden="true" />
+                    <span>To&apos;lov qabul qilindi {trackingPayment.method === 'click' ? '(Click)' : trackingPayment.method === 'payme' ? '(Payme)' : ''}</span>
                   </div>
                   <div style={{ color: 'var(--text2)', fontSize: 12, marginTop: 4 }}>
-                    To'langan summa: {trackingPayment.total.toLocaleString()} so'm
+                    To&apos;langan summa: {trackingPayment.total.toLocaleString()} so&apos;m
                   </div>
                 </div>
               ) : (
@@ -1554,27 +1705,28 @@ export default function App() {
             </div>
           )}
 
-          <div style={{ background: '#2D1500', borderRadius: 16, padding: 16, marginBottom: 16 }}>
+          <div className="card" style={{ borderRadius: 16, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
             <div>
               {trackingStatus && trackingStatus !== 'cancelled' && trackingSteps.map((step, idx) => {
                 const s = stepLabels[step];
                 const isDone = idx <= currentStepIdx;
                 const isCurrent = idx === currentStepIdx;
                 return (
-                  <div key={step} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: idx < trackingSteps.length - 1 ? '1px solid rgba(255,107,0,0.1)' : undefined }}>
+                  <div key={step} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: idx < trackingSteps.length - 1 ? '1px solid var(--border)' : undefined }}>
                     <div style={{
-                      width: 44, height: 44, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 20,
-                      background: isCurrent ? 'linear-gradient(135deg,#E8001C,#FF6B00)' : isDone ? '#00C853' : '#2D1500',
-                      boxShadow: isCurrent ? '0 0 20px rgba(255,107,0,0.5)' : 'none',
+                      width: 42, height: 42, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      background: isCurrent ? 'var(--gradient)' : isDone ? '#16794B' : 'var(--chip-bg)',
+                      color: isCurrent || isDone ? '#fff' : 'var(--text2)',
+                      boxShadow: isCurrent ? '0 0 18px rgba(166,13,18,0.35)' : 'none',
                       animation: isCurrent ? 'pulse 1.5s infinite' : undefined
                     }}>
                       {s.icon}
                     </div>
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 700, color: isDone ? '#fff' : '#666' }}>{s.label}</div>
-                      {s.time && isCurrent && <div style={{ fontSize: 12, color: '#FF6B00' }}>{s.time}</div>}
+                      <div style={{ fontWeight: 700, color: isDone ? 'var(--text)' : 'var(--text2)' }}>{s.label}</div>
+                      {s.time && isCurrent && <div style={{ fontSize: 12, color: 'var(--primary)' }}>{s.time}</div>}
                     </div>
-                    {isDone && <div style={{ color: '#00C853', fontSize: 20 }}>✓</div>}
+                    {isDone && <Check size={18} color="#16794B" strokeWidth={2.5} aria-hidden="true" />}
                   </div>
                 );
               })}
@@ -1582,45 +1734,54 @@ export default function App() {
           </div>
 
           {showRating && (
-            <div style={{ background: '#2D1500', borderRadius: 16, padding: 16, textAlign: 'center' }}>
-              <div style={{ color: '#fff', fontWeight: 700, marginBottom: 12 }}>⭐ Xizmatni baholang</div>
-              <div style={{ display: 'flex', justifyContent: 'center', gap: 8 }}>
-                {[5, 4, 3, 2, 1].map(r => (
-                  <button key={r} onClick={() => rateOrder(r)} style={{ fontSize: 28, background: 'none', border: 'none', cursor: 'pointer' }}>⭐</button>
+            <div className="card" style={{ borderRadius: 16, padding: 16, textAlign: 'center', border: '1px solid var(--border)' }}>
+              <div style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 12 }}>Xizmatni baholang</div>
+              <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+                {[1, 2, 3, 4, 5].map(r => (
+                  <button key={r} onClick={() => rateOrder(r)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#F4A900', padding: 4 }} aria-label={`${r} yulduz`}>
+                    <Star size={28} fill="#F4A900" aria-hidden="true" />
+                  </button>
                 ))}
               </div>
             </div>
           )}
 
           <button onClick={() => nav('menu')}
-            style={{ width: '100%', padding: 14, borderRadius: 14, background: '#2D1500', color: '#FFD4A3', fontSize: 15, cursor: 'pointer', border: '1px solid rgba(255,107,0,0.3)', marginTop: 8 }}>
-            🏠 Bosh sahifaga qaytish
+            style={{ width: '100%', padding: 14, borderRadius: 14, background: 'var(--card-bg)', color: 'var(--text)', fontSize: 15, fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border)', marginTop: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <Home size={18} aria-hidden="true" />
+            <span>Bosh sahifaga qaytish</span>
           </button>
         </div>
       )}
 
       {/* CONTACT PAGE */}
       <div id="page-contact" className={`page${page === 'contact' ? ' active' : ''}`}>
-        <h2 className="page-heading">📞 {t('contactTitle', lang)}</h2>
+        <h2 className="page-heading" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Phone size={20} color="var(--primary)" aria-hidden="true" />
+          <span>{t('contactTitle', lang)}</span>
+        </h2>
         <div className="contact-intro card">
           <div className="card-body">
-            <div className="contact-brand">🍔 FOOD CITY</div>
+            <div className="contact-brand">GUSTO • BY EGO</div>
             <p>{t('contactIntro', lang)}</p>
-            <span className="contact-hours">🕐 {t('openingHours', lang)}</span>
+            <span className="contact-hours" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Clock3 size={14} aria-hidden="true" />
+              <span>{t('openingHours', lang)}</span>
+            </span>
           </div>
         </div>
         <section className="contact-links" aria-label={t('contactTitle', lang)}>
           <a className="contact-link-card" href="tel:+998946719009">
-            <span>☎️</span><span><strong>{t('orderByPhone', lang)}</strong><small>+998 94 671-90-09</small></span>
+            <span><Phone size={18} aria-hidden="true" /></span><span><strong>{t('orderByPhone', lang)}</strong><small>+998 94 671-90-09</small></span>
           </a>
           <a className="contact-link-card" href="tel:+998956729009">
-            <span>📞</span><span><strong>{t('orderByPhone', lang)}</strong><small>+998 95 672-90-09</small></span>
+            <span><Phone size={18} aria-hidden="true" /></span><span><strong>{t('orderByPhone', lang)}</strong><small>+998 95 672-90-09</small></span>
           </a>
           <a className="contact-link-card" href="https://www.instagram.com/fooodcity_official/" target="_blank" rel="noopener noreferrer">
-            <span>📸</span><span><strong>{t('instagram', lang)}</strong><small>@fooodcity_official</small></span>
+            <span><Instagram size={18} aria-hidden="true" /></span><span><strong>{t('instagram', lang)}</strong><small>@fooodcity_official</small></span>
           </a>
           <a className="contact-link-card" href={`https://t.me/${BOT_USERNAME}`} target="_blank" rel="noopener noreferrer">
-            <span>✈️</span><span><strong>{t('telegram', lang)}</strong><small>@{BOT_USERNAME}</small></span>
+            <span><Send size={18} aria-hidden="true" /></span><span><strong>{t('telegram', lang)}</strong><small>@{BOT_USERNAME}</small></span>
           </a>
         </section>
         <section className="faq-section">
@@ -1660,15 +1821,20 @@ export default function App() {
             <div className="product-sheet-image">
               {selectedProduct.image_url
                 ? <img src={selectedProduct.image_url} alt={nameFor(selectedProduct)} />
-                : <div style={{ background: gradFor(selectedProduct) }}>{selectedProduct.emoji || '🍽'}</div>}
+                : <div style={{ background: gradFor(selectedProduct), display: 'flex', alignItems: 'center', justifyContent: 'center' }}><UtensilsCrossed size={44} color="#fff" aria-hidden="true" /></div>}
               <button className="product-sheet-fav" onClick={() => toggleFav(selectedProduct.id)}
                 aria-label={wishlist.includes(selectedProduct.id) ? 'Saqlanganlardan olib tashlash' : 'Saqlanganlarga qo‘shish'}>
-                {wishlist.includes(selectedProduct.id) ? '❤️' : '♡'}
+                <Heart
+                  size={18}
+                  fill={wishlist.includes(selectedProduct.id) ? 'var(--primary)' : 'none'}
+                  color="var(--primary)"
+                  aria-hidden="true"
+                />
               </button>
-              <button className="product-sheet-close" onClick={() => setSelectedProduct(null)} aria-label="Yopish">×</button>
+              <button className="product-sheet-close" onClick={() => setSelectedProduct(null)} aria-label="Yopish"><X size={18} aria-hidden="true" /></button>
             </div>
             <div className="product-sheet-content">
-              <span className="product-sheet-category">{selectedProduct.categories?.emoji || '🍴'} {selectedProduct.categories?.[`name_${lang}` as 'name_uz' | 'name_ru' | 'name_en'] || selectedProduct.categories?.name_uz || 'Food City'}</span>
+              <span className="product-sheet-category">{selectedProduct.categories?.[`name_${lang}` as 'name_uz' | 'name_ru' | 'name_en'] || selectedProduct.categories?.name_uz || 'GUSTO'}</span>
               <h2>{nameFor(selectedProduct)}</h2>
               <p>{(selectedProduct[`description_${lang}`] as string | undefined) || selectedProduct.description_uz || 'Yangi tayyorlangan, mazali taom.'}</p>
               {selectedProduct.is_available ? (
@@ -1715,8 +1881,8 @@ export default function App() {
       {/* CART BAR */}
       {page === 'menu' && cartCount > 0 && (
         <div className="cart-bar" onClick={() => nav('cart')}>
-          <div className="cart-bar-left">
-            <span>🛍</span>
+          <div className="cart-bar-left" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+            <ShoppingBag size={18} aria-hidden="true" />
             <span>{cartCount} ta mahsulot</span>
           </div>
           <div className="cart-bar-mid">Savatchani ko'rish</div>
@@ -1727,14 +1893,14 @@ export default function App() {
       {/* NAVBAR */}
       <div className="navbar">
         {([
-          { key: 'menu', icon: '🏠', label: t('navMenu', lang) },
-          { key: 'orders', icon: '📦', label: t('navOrders', lang) },
-          { key: 'wishlist', icon: '❤️', label: t('navSaved', lang) },
-          { key: 'profile', icon: '👤', label: t('navProfile', lang) },
-          { key: 'contact', icon: '📞', label: t('navContact', lang) }
-        ] as { key: Page; icon: string; label: string }[]).map(n => (
+          { key: 'menu', icon: <Home size={20} strokeWidth={page === 'menu' ? 2.4 : 2} aria-hidden="true" />, label: t('navMenu', lang) },
+          { key: 'orders', icon: <Package size={20} strokeWidth={page === 'orders' ? 2.4 : 2} aria-hidden="true" />, label: t('navOrders', lang) },
+          { key: 'wishlist', icon: <Heart size={20} strokeWidth={page === 'wishlist' ? 2.4 : 2} aria-hidden="true" />, label: t('navSaved', lang) },
+          { key: 'profile', icon: <User size={20} strokeWidth={page === 'profile' ? 2.4 : 2} aria-hidden="true" />, label: t('navProfile', lang) },
+          { key: 'contact', icon: <Phone size={20} strokeWidth={page === 'contact' ? 2.4 : 2} aria-hidden="true" />, label: t('navContact', lang) }
+        ] as { key: Page; icon: React.ReactNode; label: string }[]).map(n => (
           <div key={n.key} className={`nav-item${page === n.key ? ' active' : ''}`} onClick={() => nav(n.key)}>
-            <i>{n.icon}</i>
+            <i style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{n.icon}</i>
             <span>{n.label}</span>
             <div className="nav-dot"></div>
           </div>
@@ -1743,13 +1909,18 @@ export default function App() {
 
       {/* AVATAR SELECTOR MODAL */}
       {avatarModalOpen && (
-        <div id="avatar-modal" style={{ display: 'flex', position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.8)', alignItems: 'flex-end', justifyContent: 'center' }}
+        <div id="avatar-modal" style={{ display: 'flex', position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.72)', backdropFilter: 'blur(4px)', alignItems: 'flex-end', justifyContent: 'center' }}
           onClick={e => { if (e.target === e.currentTarget) setAvatarModalOpen(false); }}>
-          <div style={{ background: '#1C1C1E', borderRadius: '24px 24px 0 0', width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: '20px 16px 40px' }}>
-            <div style={{ width: 40, height: 4, background: '#444', borderRadius: 2, margin: '0 auto 20px' }}></div>
+          <div style={{ background: 'var(--card-bg)', borderTop: '1px solid var(--border)', borderRadius: '24px 24px 0 0', width: '100%', maxHeight: '85vh', overflowY: 'auto', padding: '20px 16px 40px' }}>
+            <div style={{ width: 40, height: 4, background: 'var(--border)', borderRadius: 2, margin: '0 auto 20px' }}></div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <h3 style={{ color: '#fff', fontSize: 18, fontWeight: 700, margin: 0 }}>🎭 Avatar tanlang</h3>
-              <button onClick={() => setAvatarModalOpen(false)} style={{ background: '#2D1500', border: 'none', color: '#FFD4A3', width: 32, height: 32, borderRadius: 8, cursor: 'pointer', fontSize: 16 }}>✕</button>
+              <h3 style={{ color: 'var(--text)', fontSize: 18, fontWeight: 800, margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <Sparkles size={18} color="var(--primary)" aria-hidden="true" />
+                <span>Avatar tanlang</span>
+              </h3>
+              <button onClick={() => setAvatarModalOpen(false)} style={{ background: 'var(--chip-bg)', border: '1px solid var(--border)', color: 'var(--text)', width: 34, height: 34, borderRadius: 10, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Yopish">
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
             <div>
               {tg.initDataUnsafe?.user?.photo_url && (
@@ -1762,13 +1933,13 @@ export default function App() {
                   {t('useTelegramPhoto', lang)}
                 </button>
               )}
-              <div style={{ color: '#FFD4A3', fontSize: 13, fontWeight: 600, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 1 }}>👨 Erkaklar</div>
+              <div style={{ color: 'var(--text2)', fontSize: 12, fontWeight: 800, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 1 }}>Klassik uslublar</div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 8, marginBottom: 20 }}>
                 {AVATARS.filter(a => a.id.startsWith('m')).map(a => (
                   <AvatarCell key={a.id} avatar={a} selected={a.id === avatarId} onSelect={selectAvatar} />
                 ))}
               </div>
-              <div style={{ color: '#FFD4A3', fontSize: 13, fontWeight: 600, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 1 }}>👩 Ayollar</div>
+              <div style={{ color: 'var(--text2)', fontSize: 12, fontWeight: 800, marginBottom: 10, textTransform: 'uppercase', letterSpacing: 1 }}>Zamonaviy uslublar</div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5,1fr)', gap: 8 }}>
                 {AVATARS.filter(a => a.id.startsWith('f')).map(a => (
                   <AvatarCell key={a.id} avatar={a} selected={a.id === avatarId} onSelect={selectAvatar} />
@@ -1785,11 +1956,11 @@ export default function App() {
 function AvatarCell({ avatar, selected, onSelect }: { avatar: Avatar; selected: boolean; onSelect: (id: string) => void }) {
   return (
     <div className="avatar-grid-item" onClick={() => onSelect(avatar.id)}
-      style={{ background: selected ? 'rgba(255,107,0,0.2)' : 'rgba(255,255,255,0.03)', border: `2px solid ${selected ? '#FF6B00' : 'transparent'}` }}>
-      <div style={{ width: 50, height: 50, borderRadius: '50%', margin: '0 auto 4px', background: avatar.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 26, boxShadow: selected ? '0 0 12px rgba(255,107,0,0.5)' : undefined }}>
-        {avatar.emoji}
+      style={{ background: selected ? 'rgba(166,13,18,0.14)' : 'var(--chip-bg)', border: `2px solid ${selected ? 'var(--primary)' : 'transparent'}` }}>
+      <div style={{ width: 48, height: 48, borderRadius: '50%', margin: '0 auto 4px', background: avatar.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: selected ? '0 0 12px rgba(166,13,18,0.4)' : undefined }}>
+        <AvatarGlyph icon={avatar.icon} size={22} />
       </div>
-      <div style={{ fontSize: 9, color: '#888', lineHeight: 1.2 }}>{avatar.label}</div>
+      <div style={{ fontSize: 10, color: 'var(--text2)', fontWeight: 600, lineHeight: 1.2 }}>{avatar.label}</div>
     </div>
   );
 }

@@ -1,12 +1,16 @@
 <svg width="64" height="64" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="fcIconGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#E8001C" />
-      <stop offset="100%" stop-color="#FF6B00" />
-    </linearGradient>
-  </defs>
-  <rect width="64" height="64" rx="18" fill="url(#fcIconGrad)" />
-  <path d="M13 30C13 19.5066 21.5066 11 32 11C42.4934 11 51 19.5066 51 30H13Z" fill="#FFFFFF" />
-  <rect x="9" y="34" width="46" height="7" rx="3.5" fill="#FFB800" />
-  <path d="M14 45C14 49.4183 17.5817 53 22 53H42C46.4183 53 50 49.4183 50 45V44.5H14V45Z" fill="#FFFFFF" />
+  <rect width="64" height="64" rx="16" fill="#161211" />
+  <rect x="3" y="3" width="58" height="58" rx="13" stroke="#A60D12" stroke-width="2" />
+  <path
+    d="M32.4 10C34.2 16.5 39.5 19.6 40.6 26.2C41.5 31.8 38.2 37.2 32.5 38.6C26.5 37.4 23 32.1 24 26.2C24.5 23.2 26 20.6 27.6 18.8C27.2 21.6 28.4 23.8 30.2 24.4C29.4 19.8 30.4 14.2 32.4 10Z"
+    fill="#C9151B"
+  />
+  <path
+    d="M14 43.5C14 43.5 19.5 52 32 52C44.5 52 50 43.5 50 43.5H14Z"
+    fill="#A60D12"
+  />
+  <path
+    d="M21 43.5C22.8 46.8 26.8 48.8 32 48.8C37.2 48.8 41.2 46.8 43 43.5H21Z"
+    fill="#FAF6F0"
+  />
 </svg>

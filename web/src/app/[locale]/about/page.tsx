@@ -47,7 +47,12 @@ export default async function AboutPage({
             <ArrowRight aria-hidden="true" size={20} />
           </Link>
         </div>
-        <BrandImageSlot kind="team" className="about-page-team-slot" />
+        <BrandImageSlot
+          kind="team"
+          src="/images/gusto-logo.webp"
+          alt="GUSTO BY EGO — Street Food"
+          className="about-page-team-slot"
+        />
       </header>
 
       <section className="about-page-details" aria-label={t.pages.aboutTitle}>

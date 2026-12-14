@@ -104,7 +104,7 @@ function DishModalContent({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end justify-center bg-[#211917]/75 p-0 sm:items-center sm:p-4 ${
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-[#161211]/75 p-0 backdrop-blur-[2px] sm:items-center sm:p-4 ${
         closing ? 'fc-modal-backdrop-exit' : 'fc-animate-fade-in'
       }`}
       role="dialog"
@@ -131,7 +131,7 @@ function DishModalContent({
           type="button"
           onClick={beginClose}
           aria-label={t.menu.closeModal}
-          className="absolute right-3.5 top-3.5 z-10 flex h-11 w-11 cursor-pointer items-center justify-center rounded-[var(--radius-ui)] bg-[#211917]/85 text-white transition-all duration-150 hover:bg-[#211917] active:scale-95"
+          className="absolute right-3.5 top-3.5 z-10 flex h-11 w-11 cursor-pointer items-center justify-center rounded-[var(--radius-ui)] bg-[#161211]/85 text-white transition-all duration-150 hover:bg-[#161211] active:scale-95"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>

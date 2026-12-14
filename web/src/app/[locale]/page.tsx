@@ -14,7 +14,7 @@ import {
   resolveMediaUrl,
   sanitizeExternalHref,
 } from '@/lib/api';
-import { formatPrice, getLocalizedField, getMessages, isLocale, type Locale } from '@/lib/i18n';
+import { formatPrice, getLocalizedField, getMessages, isLocale, resolveBrandName, type Locale } from '@/lib/i18n';
 
 export const revalidate = 45;
 
@@ -85,7 +85,7 @@ export default async function HomePage({
             />
           ) : (
             <div className="home-hero-empty">
-              <span>{config.site_name}</span>
+              <span>{resolveBrandName(config.site_name)}</span>
             </div>
           )}
           {heroItem ? (

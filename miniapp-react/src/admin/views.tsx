@@ -1,4 +1,48 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  AlertTriangle,
+  Banknote,
+  BarChart3,
+  Bike,
+  Calendar,
+  Camera,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  CreditCard,
+  Download,
+  FileText,
+  FolderOpen,
+  Hourglass,
+  Inbox,
+  Info,
+  Link2,
+  MapPin,
+  Megaphone,
+  Package,
+  Phone,
+  PieChart,
+  Plus,
+  Receipt,
+  RefreshCw,
+  Save,
+  Search,
+  Send,
+  Settings as SettingsIcon,
+  Smartphone,
+  Star,
+  Ticket,
+  Trash2,
+  TrendingUp,
+  Truck,
+  User,
+  Users as UsersIcon,
+  UtensilsCrossed,
+  Wallet,
+  X,
+  XCircle,
+  Zap,
+} from 'lucide-react';
 import Chart from 'chart.js/auto';
 import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
@@ -60,7 +104,10 @@ function CourierAssignBox({ order, onAssign }: {
     <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.05)', margin: '0 -1.5rem' }}>
       <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>KURYER</div>
       {order.courier?.full_name ? (
-        <div style={{ marginBottom: 8 }}>🛵 <strong>{order.courier.full_name}</strong> biriktirilgan</div>
+        <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Truck size={15} aria-hidden="true" />
+          <span><strong>{order.courier.full_name}</strong> biriktirilgan</span>
+        </div>
       ) : (
         <div style={{ color: '#aaa', marginBottom: 8 }}>Hali kuryer biriktirilmagan</div>
       )}
@@ -98,24 +145,25 @@ function PaymentBadge({ order }: { order: AdminOrder }) {
   const pStatus = order.payment_status || 'pending';
   let text: string; let color: string;
   if (pStatus === 'paid') {
-    text = method === 'click' ? "✅ Click (to'langan)" : method === 'payme' ? "✅ Payme (to'langan)" : "✅ To'langan";
+    text = method === 'click' ? "Click (to'langan)" : method === 'payme' ? "Payme (to'langan)" : "To'langan";
     color = '#10B981';
   } else if (pStatus === 'rejected') {
-    text = '❌ Rad etilgan';
+    text = 'Rad etilgan';
     color = '#EF4444';
   } else if (method === 'click') {
-    text = '🟢 Click kutilmoqda';
+    text = 'Click kutilmoqda';
     color = '#00B159';
   } else if (method === 'payme') {
-    text = '🔵 Payme kutilmoqda';
+    text = 'Payme kutilmoqda';
     color = '#00CCCC';
   } else {
-    text = '💵 Naqd';
+    text = 'Naqd';
     color = '#9CA3AF';
   }
   return (
-    <span style={{ background: color + '22', color, padding: '3px 10px', borderRadius: 50, fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap' }}>
-      {text}
+    <span style={{ background: color + '22', color, padding: '3px 10px', borderRadius: 50, fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+      {pStatus === 'paid' ? <CheckCircle2 size={12} aria-hidden="true" /> : pStatus === 'rejected' ? <XCircle size={12} aria-hidden="true" /> : method === 'cash' ? <Banknote size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}
+      <span>{text}</span>
     </span>
   );
 }
@@ -140,38 +188,45 @@ function PaymentBox({ order, onConfirm }: {
   });
 
   const methodTitle =
-    method === 'click' ? '🟢 Click to‘lovi' :
-    method === 'payme' ? '🔵 Payme to‘lovi' : '💵 Naqd pul';
+    method === 'click' ? "Click to'lovi" :
+    method === 'payme' ? "Payme to'lovi" : 'Naqd pul';
 
   return (
     <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.05)', margin: '0 -1.5rem' }}>
       <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>TO'LOV</div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-        <div style={{ fontWeight: 700 }}>{methodTitle}</div>
+        <div style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {method === 'cash' ? <Banknote size={15} aria-hidden="true" /> : <CreditCard size={15} color={method === 'click' ? '#00B159' : '#00CCCC'} aria-hidden="true" />}
+          <span>{methodTitle}</span>
+        </div>
         <div style={{ background: ui.color + '22', color: ui.color, padding: '4px 12px', borderRadius: 50, fontWeight: 700, fontSize: 12 }}>
           {ui.label}
         </div>
       </div>
 
       {(method === 'click' || method === 'payme') && (
-        <div style={{ color: '#aaa', fontSize: 12, marginBottom: 8 }}>
-          {pStatus === 'paid'
-            ? "⚡ To'lov tizim orqali avtomatik tasdiqlangan (100% kafolatlangan)"
-            : "⏳ Mijozdan avtomatik to'lov kutilmoqda..."}
+        <div style={{ color: '#aaa', fontSize: 12, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {pStatus === 'paid' ? <Zap size={13} color="#10B981" aria-hidden="true" /> : <Clock size={13} color="#F59E0B" aria-hidden="true" />}
+          <span>
+            {pStatus === 'paid'
+              ? "To'lov tizim orqali avtomatik tasdiqlangan (100% kafolatlangan)"
+              : "Mijozdan avtomatik to'lov kutilmoqda..."}
+          </span>
         </div>
       )}
 
       {pStatus !== 'paid' && method === 'cash' && (
         <div style={{ display: 'flex', gap: 8 }}>
           <button
-            style={btn('#10B981')}
+            style={{ ...btn('#10B981'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
             disabled={processing}
             onClick={async () => {
               setProcessing(true);
               try { await onConfirm(order.id); } finally { setProcessing(false); }
             }}
           >
-            {processing ? '⏳ Saqlanmoqda...' : "✅ To'landi deb belgilash"}
+            <CheckCircle2 size={15} aria-hidden="true" />
+            <span>{processing ? 'Saqlanmoqda...' : "To'landi deb belgilash"}</span>
           </button>
         </div>
       )}
@@ -204,7 +259,7 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
 
   return (
     <>
-      <div style={{ background: 'linear-gradient(135deg,#1e3a5f,#16213e)', padding: 20, borderRadius: '12px 12px 0 0', margin: '-1.5rem -1.5rem 0 -1.5rem' }}>
+      <div style={{ background: 'linear-gradient(135deg, #241315, #121521)', padding: 20, borderRadius: '12px 12px 0 0', margin: '-1.5rem -1.5rem 0 -1.5rem', borderBottom: '1px solid rgba(217,38,44,0.22)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
             <div style={{ color: '#FFB800', fontSize: 20, fontWeight: 800 }}>{order.id}</div>
@@ -220,8 +275,16 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
         <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>MIJOZ MA'LUMOTLARI</div>
         <div style={{ fontWeight: 700, fontSize: 15 }}>{order.users?.full_name || "Noma'lum"}</div>
         <div style={{ color: '#FFB800', fontSize: 13 }}>{order.users?.username ? '@' + order.users.username : '-'}</div>
-        <div style={{ color: '#aaa', fontSize: 13, marginTop: 4 }}>📍 {order.delivery_address || "Manzil ko'rsatilmagan"}</div>
-        {order.note ? <div style={{ color: '#aaa', fontSize: 13 }}>📝 {order.note}</div> : null}
+        <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <MapPin size={14} aria-hidden="true" />
+          <span>{order.delivery_address || "Manzil ko'rsatilmagan"}</span>
+        </div>
+        {order.note ? (
+          <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <FileText size={14} aria-hidden="true" />
+            <span>{order.note}</span>
+          </div>
+        ) : null}
       </div>
 
       <PaymentBox order={order} onConfirm={onConfirmPayment} onReject={onRejectPayment} />
@@ -233,7 +296,7 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
         {items.map((item, idx) => (
           <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid rgba(255,255,255,0.03)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 20 }}>{item.emoji || '🍽'}</span>
+              <UtensilsCrossed size={16} color="#94A3B8" aria-hidden="true" />
               <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{item.name_uz || item.name_ru || item.name || 'Taom'}</div>
                 <div style={{ color: '#888', fontSize: 12 }}>{(item.price || 0).toLocaleString()} so'm × {item.qty || 1}</div>
@@ -266,18 +329,33 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {status === 'new' && (
             <>
-              <button onClick={() => onStatusUpdate(order.id, 'confirmed')} style={btnStyle('#00C853')}>✅ Tasdiqlash</button>
-              <button onClick={() => onStatusUpdate(order.id, 'cancelled')} style={btnStyle('#E8001C')}>❌ Bekor qilish</button>
+              <button onClick={() => onStatusUpdate(order.id, 'confirmed')} style={{ ...btnStyle('#00C853'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <CheckCircle2 size={15} aria-hidden="true" />
+                <span>Tasdiqlash</span>
+              </button>
+              <button onClick={() => onStatusUpdate(order.id, 'cancelled')} style={{ ...btnStyle('#E8001C'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                <XCircle size={15} aria-hidden="true" />
+                <span>Bekor qilish</span>
+              </button>
             </>
           )}
           {status === 'confirmed' && (
-            <button onClick={() => onStatusUpdate(order.id, 'cooking')} style={btnStyle('#FF6B00', true)}>👨‍🍳 Tayyorlanmoqda</button>
+            <button onClick={() => onStatusUpdate(order.id, 'cooking')} style={{ ...btnStyle('#D94E1F', true), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <ChefHat size={15} aria-hidden="true" />
+              <span>Tayyorlanmoqda</span>
+            </button>
           )}
           {status === 'cooking' && (
-            <button onClick={() => onStatusUpdate(order.id, 'delivering')} style={btnStyle('#2196F3', true)}>🛵 Yo'lga chiqdi</button>
+            <button onClick={() => onStatusUpdate(order.id, 'delivering')} style={{ ...btnStyle('#2196F3', true), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <Bike size={15} aria-hidden="true" />
+              <span>Yo&apos;lga chiqdi</span>
+            </button>
           )}
           {status === 'delivering' && (
-            <button onClick={() => onStatusUpdate(order.id, 'delivered')} style={btnStyle('#00C853', true)}>✅ Yetkazildi</button>
+            <button onClick={() => onStatusUpdate(order.id, 'delivered')} style={{ ...btnStyle('#00C853', true), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <CheckCircle2 size={15} aria-hidden="true" />
+              <span>Yetkazildi</span>
+            </button>
           )}
         </div>
       </div>
@@ -371,6 +449,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
   const [returningPercent, setReturningPercent] = useState<number | null>(null);
   const [statsError, setStatsError] = useState(false);
   const [analyticsError, setAnalyticsError] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [filterTick, setFilterTick] = useState(0);
   const [activeFilter, setActiveFilter] = useState<DateFilterType>('today');
   const dateRef = useRef<{ start: string; end: string }>({ start: '', end: '' });
@@ -422,8 +501,8 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             datasets: [{
               label: "Tasdiqlangan tushum (so'm)",
               data: data.revenue_chart.data,
-              borderColor: '#FF6B00',
-              backgroundColor: 'rgba(255, 107, 0, 0.1)',
+              borderColor: '#D9262C',
+              backgroundColor: 'rgba(217, 38, 44, 0.14)',
               fill: true,
               tension: 0.4
             }]
@@ -445,7 +524,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             labels: data.top_items_chart.labels,
             datasets: [{
               data: data.top_items_chart.data,
-              backgroundColor: ['#FF6B00', '#10B981', '#3B82F6', '#F59E0B', '#8B5CF6'],
+              backgroundColor: ['#D9262C', '#10B981', '#3B82F6', '#F59E0B', '#8B5CF6'],
               borderWidth: 0
             }]
           },
@@ -493,10 +572,15 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
 
   // mount / filtr o'zgarishi / tashqi yangilanishda to'liq yangilash
   useEffect(() => {
-    fetchStats();
-    renderAnalytics();
+    setRefreshing(true);
+    Promise.all([fetchStats(), renderAnalytics()]).finally(() => setRefreshing(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterTick, refreshTick]);
+
+  const handleManualRefresh = () => {
+    setRefreshing(true);
+    Promise.all([fetchStats(), renderAnalytics()]).finally(() => setRefreshing(false));
+  };
 
   // Analitika ko'rsatkichlari davriy yangilanadi; buyurtmalar alohida sahifada kuzatiladi.
   useEffect(() => {
@@ -559,7 +643,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
       ws['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 15 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Buyurtmalar');
-      XLSX.writeFile(wb, `FoodCity_Hisobot_${new Date().toISOString().split('T')[0]}.xlsx`);
+      XLSX.writeFile(wb, `GUSTO_Hisobot_${new Date().toISOString().split('T')[0]}.xlsx`);
       showToast('Muvaffaqiyatli yuklandi!', 'success');
     } catch (e) {
       console.error(e);
@@ -572,7 +656,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>📈</span>
+            <TrendingUp size={22} aria-hidden="true" />
             <span>Dashboard & Analitika</span>
           </div>
           <div className="page-header-subtitle">
@@ -613,7 +697,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
           </div>
 
           <div className="date-picker-wrapper">
-            <span className="date-picker-icon">📅</span>
+            <span className="date-picker-icon" aria-hidden="true"><Calendar size={15} /></span>
             <input
               type="text"
               ref={pickerInput}
@@ -622,8 +706,13 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             />
           </div>
 
+          <button type="button" className="btn btn-outline sm" disabled={refreshing} onClick={handleManualRefresh}>
+            <RefreshCw size={14} aria-hidden="true" className={refreshing ? 'spin-slow' : ''} />
+            <span>{refreshing ? 'Yangilanmoqda...' : 'Yangilash'}</span>
+          </button>
+
           <button type="button" className="btn btn-success" onClick={downloadExcel}>
-            <span>📥</span>
+            <Download size={15} aria-hidden="true" />
             <span>Excel Hisobot</span>
           </button>
         </div>
@@ -649,7 +738,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Buyurtmalar</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(255, 107, 0, 0.15)', color: '#FF6B00' }}>📦</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(217, 38, 44, 0.16)', color: '#FF7B80' }}><Package size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {stats.today?.orders ?? stats.today_count ?? 0}
@@ -664,7 +753,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Tasdiqlangan tushum</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10B981' }}>💰</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10B981' }}><Wallet size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {(stats.today?.revenue ?? stats.today_revenue ?? 0).toLocaleString()}
@@ -679,7 +768,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">O'rtacha chek</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(59, 130, 246, 0.15)', color: '#3B82F6' }}>🧾</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(59, 130, 246, 0.15)', color: '#3B82F6' }}><Receipt size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {(stats.today?.average_order_value ?? Math.round((stats.today?.revenue ?? stats.today_revenue ?? 0) / Math.max(1, (stats.today?.orders ?? stats.today_count ?? 0) - (stats.today?.cancelled_orders ?? 0)))).toLocaleString()}
@@ -693,7 +782,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Faol buyurtmalar</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B' }}>🚀</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B' }}><Clock size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {stats.today?.active_orders ?? 0}
@@ -707,7 +796,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Yetkazilgan</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10B981' }}>✅</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10B981' }}><CheckCircle2 size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {stats.today?.delivered_orders ?? 0}
@@ -721,7 +810,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Bekor qilingan</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}>❌</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}><XCircle size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {stats.today?.cancelled_orders ?? 0}
@@ -735,7 +824,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Undirilmagan summa</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}>⏳</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(239, 68, 68, 0.15)', color: '#EF4444' }}><Hourglass size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {(stats.today?.pending_payment_amount ?? 0).toLocaleString()}
@@ -749,7 +838,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <div className="bento-card">
               <div className="bento-card-top">
                 <span className="bento-card-title">Jami Mijozlar</span>
-                <span className="bento-card-icon" style={{ background: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}>👥</span>
+                <span className="bento-card-icon" style={{ background: 'rgba(139, 92, 246, 0.15)', color: '#8B5CF6' }}><UsersIcon size={18} aria-hidden="true" /></span>
               </div>
               <div className="bento-card-value">
                 {stats.total_users || 0}
@@ -766,7 +855,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
       <div className="stats-grid dashboard-charts">
         <div className="stat-card">
           <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: '#E2E8F0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span>📊</span>
+            <BarChart3 size={18} color="#FF7B80" aria-hidden="true" />
             <span>Tushumlar Dinamikasi</span>
           </h3>
           {analyticsError && <div className="admin-data-error" role="alert">Analitikani yuklab bo'lmadi. <button className="btn btn-outline sm" onClick={renderAnalytics}>Qayta urinish</button></div>}
@@ -774,7 +863,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
         </div>
         <div className="stat-card">
           <h3 style={{ fontSize: '1rem', fontWeight: 700, marginBottom: '1rem', color: '#E2E8F0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <span>🍩</span>
+            <PieChart size={18} color="#F4A900" aria-hidden="true" />
             <span>Top Mahsulotlar (Soni)</span>
           </h3>
           {analyticsError && <div className="admin-data-error" role="alert">Analitikani yuklab bo'lmadi.</div>}
@@ -802,14 +891,14 @@ function getOrderSla(isoDate: string): { label: string; urgency: 'normal' | 'war
     const elapsedMs = Date.now() - new Date(isoDate).getTime();
     const elapsedMin = Math.max(0, Math.floor(elapsedMs / 60000));
     if (elapsedMin < 10) {
-      return { label: `⏱ ${elapsedMin} daq`, urgency: 'normal' };
+      return { label: `${elapsedMin} daq`, urgency: 'normal' };
     } else if (elapsedMin < 20) {
-      return { label: `⏱ ${elapsedMin} daq`, urgency: 'warning' };
+      return { label: `${elapsedMin} daq`, urgency: 'warning' };
     } else {
-      return { label: `⚠️ ${elapsedMin} daq!`, urgency: 'danger' };
+      return { label: `${elapsedMin} daq!`, urgency: 'danger' };
     }
   } catch {
-    return { label: '⏱ —', urgency: 'normal' };
+    return { label: '—', urgency: 'normal' };
   }
 }
 
@@ -821,8 +910,10 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query);
   const [orders, setOrders] = useState<AdminOrder[] | null>(null);
+  const [cachedCounts, setCachedCounts] = useState<{ total: number; byStatus: Record<string, number> } | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [page, setPage] = useState(1);
   const ordersRequestId = useRef(0);
 
@@ -834,13 +925,23 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
       if (requestId !== ordersRequestId.current) return;
       if (!Array.isArray(data)) throw new Error("Buyurtmalar noto'g'ri formatda keldi");
       setOrders(data);
+      if (!status && !debouncedQuery.trim()) {
+        const byStatus = data.reduce<Record<string, number>>((acc, o) => {
+          acc[o.status] = (acc[o.status] || 0) + 1;
+          return acc;
+        }, {});
+        setCachedCounts({ total: data.length, byStatus });
+      }
       setLoadError(false);
     } catch (err) {
       if (requestId !== ordersRequestId.current) return;
       console.error('Orders load failed:', err);
       setLoadError(true);
     } finally {
-      if (requestId === ordersRequestId.current) setRefreshing(false);
+      if (requestId === ordersRequestId.current) {
+        setRefreshing(false);
+        setSwitching(false);
+      }
     }
   }, [status, debouncedQuery, page]);
 
@@ -879,7 +980,7 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>📦</span>
+            <Package size={22} aria-hidden="true" />
             <span>Buyurtmalar Boshqaruvi</span>
           </div>
           <div className="page-header-subtitle">
@@ -889,10 +990,11 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
         <div className="page-header-right">
           <span className="orders-live-indicator"><i /> Jonli</span>
           <button className="btn btn-outline sm" disabled={refreshing} onClick={() => { setRefreshing(true); void loadOrders(); }}>
-            {refreshing ? 'Yangilanmoqda...' : '↻ Yangilash'}
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>{refreshing ? 'Yangilanmoqda...' : 'Yangilash'}</span>
           </button>
           <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', fontSize: '0.85rem' }}>🔍</span>
+            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', display: 'inline-flex' }}><Search size={15} aria-hidden="true" /></span>
             <input
               type="search"
               className="form-input"
@@ -908,14 +1010,22 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
 
       <div className="tabs">
         {ORDER_TABS.map(t => {
-          const tabCount = t.status ? counts[t.status] || 0 : orders?.length || 0;
+          const fallbackCounts = cachedCounts?.byStatus || counts;
+          const tabCount = t.status
+            ? (status === t.status && orders ? orders.length : (fallbackCounts[t.status] || 0))
+            : (status === '' && orders ? orders.length : (cachedCounts?.total ?? orders?.length ?? 0));
           return (
             <button
               key={t.status}
               type="button"
               className={`tab${status === t.status ? ' active' : ''}`}
               aria-pressed={status === t.status}
-              onClick={() => setStatus(t.status)}
+              onClick={() => {
+                if (status !== t.status) {
+                  setSwitching(true);
+                  setStatus(t.status);
+                }
+              }}
             >
               <span>{t.label}</span>
               {tabCount > 0 && (
@@ -925,6 +1035,11 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
           );
         })}
       </div>
+      {switching && orders !== null && (
+        <div className="orders-switching-bar" role="status" aria-live="polite">
+          <span>Buyurtmalar filtrlanmoqda...</span>
+        </div>
+      )}
       <div className="table-container">
         {orders === null && !loadError && (
           <div className="orders-loading-grid" aria-label="Buyurtmalar yuklanmoqda">
@@ -945,14 +1060,14 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
         )}
         {Array.isArray(orders) && orders.length === 0 && (
           <div className="orders-empty-state">
-            <span>📭</span>
+            <Inbox size={38} strokeWidth={1.6} aria-hidden="true" />
             <strong>Bu bo‘limda buyurtma yo‘q</strong>
             <p>Yangi zakazlar kelishi bilan shu ro‘yxatda ko‘rinadi.</p>
           </div>
         )}
       </div>
       {Array.isArray(orders) && orders.length > 0 && (
-        <div className="orders-card-grid" aria-label="Buyurtmalar ro'yxati">
+        <div className={`orders-card-grid${switching ? ' is-switching' : ''}`} aria-label="Buyurtmalar ro'yxati">
           {orders.map(order => {
             const orderItems = order.items || [];
             const itemCount = orderItems.reduce((total, item) => total + Math.max(1, Number(item.qty) || 1), 0);
@@ -979,7 +1094,13 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 <div className="admin-order-card-top">
                   <div className="admin-order-id-group">
                     <span className="admin-order-number">#{order.id}</span>
-                    <span className={`admin-order-sla sla-${sla.urgency}`}>{sla.label}</span>
+                    <span className={`admin-order-sla sla-${sla.urgency}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      {sla.urgency === 'danger' ? <AlertTriangle size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}
+                      {sla.label}
+                    </span>
+                    <span className={`admin-order-fulfillment ${isPickup ? 'is-pickup' : 'is-delivery'}`}>
+                      {isPickup ? 'Olib ketish' : 'Yetkazish'}
+                    </span>
                   </div>
                   <span
                     className={`badge badge-${order.status}`}
@@ -990,7 +1111,7 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 </div>
 
                 <div className="admin-order-customer">
-                  <span className="admin-order-avatar" aria-hidden="true">👤</span>
+                  <span className="admin-order-avatar" aria-hidden="true"><User size={16} /></span>
                   <div>
                     <strong>{customerName}</strong>
                     {order.users?.username && order.users.full_name && <small>@{order.users.username}</small>}
@@ -999,18 +1120,20 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
 
                 <div className="admin-order-contact-row">
                   {(order.customer_phone || order.users?.phone) ? (
-                    <a href={`tel:${order.customer_phone || order.users?.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish">
-                      📞 {order.customer_phone || order.users?.phone}
+                    <a href={`tel:${order.customer_phone || order.users?.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Phone size={13} aria-hidden="true" />
+                      <span>{order.customer_phone || order.users?.phone}</span>
                     </a>
                   ) : (
-                    <span className="admin-order-muted">📞 Telefon yo'q</span>
+                    <span className="admin-order-muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><Phone size={13} aria-hidden="true" /> Telefon yo&apos;q</span>
                   )}
                   {address && (
                     mapUrl ? (
-                      <a href={mapUrl} target="_blank" rel="noreferrer" className="admin-order-map-link" onClick={event => event.stopPropagation()}>
-                        📍 {isPickup ? 'Olib ketish' : address} ↗
+                      <a href={mapUrl} target="_blank" rel="noreferrer" className="admin-order-map-link" onClick={event => event.stopPropagation()} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <MapPin size={13} aria-hidden="true" />
+                        <span>{isPickup ? 'Olib ketish' : address} ↗</span>
                       </a>
-                    ) : <span>📍 {address}</span>
+                    ) : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><MapPin size={13} aria-hidden="true" /> {address}</span>
                   )}
                 </div>
 
@@ -1019,7 +1142,7 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                   {orderItems.slice(0, 3).map((item, index) => (
                     <div className="admin-order-item" key={`${order.id}-${index}`}>
                       <span className="admin-order-item-name">
-                        <span>{item.emoji || '🍽️'}</span>
+                        <UtensilsCrossed size={13} color="var(--gray)" aria-hidden="true" />
                         {item.name_uz || item.name || item.name_ru || 'Taom'}
                         <b>×{Math.max(1, Number(item.qty) || 1)}</b>
                       </span>
@@ -1028,7 +1151,12 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                   ))}
                   {orderItems.length > 3 && <div className="admin-order-more">+ yana {orderItems.length - 3} ta mahsulot</div>}
                   {orderItems.length === 0 && <div className="admin-order-muted">Mahsulot tafsiloti mavjud emas</div>}
-                  {order.note && <div className="admin-order-note">📝 {order.note}</div>}
+                  {order.note && (
+                    <div className="admin-order-note" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <FileText size={13} aria-hidden="true" />
+                      <span>{order.note}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="admin-order-card-bottom">
@@ -1044,8 +1172,9 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 </div>
 
                 {order.courier && (
-                  <div className="admin-order-courier-pill">
-                    🛵 Kuryer: <b>{order.courier.full_name || order.courier.username || order.courier_id}</b>
+                  <div className="admin-order-courier-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Bike size={14} aria-hidden="true" />
+                    <span>Kuryer: <b>{order.courier.full_name || order.courier.username || order.courier_id}</b></span>
                   </div>
                 )}
 
@@ -1053,27 +1182,32 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 <div className="admin-order-quick-actions" onClick={event => event.stopPropagation()}>
                   {order.status === 'new' && (
                     <>
-                      <button type="button" className="btn-quick-action btn-confirm" onClick={e => handleQuickStatus(order.id, 'confirmed', e)}>
-                        ✅ Tasdiqlash
+                      <button type="button" className="btn-quick-action btn-confirm" onClick={e => handleQuickStatus(order.id, 'confirmed', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <CheckCircle2 size={14} aria-hidden="true" />
+                        <span>Tasdiqlash</span>
                       </button>
-                      <button type="button" className="btn-quick-action btn-cancel" onClick={e => handleQuickStatus(order.id, 'cancelled', e)}>
-                        ❌ Bekor
+                      <button type="button" className="btn-quick-action btn-cancel" onClick={e => handleQuickStatus(order.id, 'cancelled', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <XCircle size={14} aria-hidden="true" />
+                        <span>Bekor</span>
                       </button>
                     </>
                   )}
                   {order.status === 'confirmed' && (
-                    <button type="button" className="btn-quick-action btn-cooking" onClick={e => handleQuickStatus(order.id, 'cooking', e)}>
-                      👨‍🍳 Oshxonaga
+                    <button type="button" className="btn-quick-action btn-cooking" onClick={e => handleQuickStatus(order.id, 'cooking', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <ChefHat size={14} aria-hidden="true" />
+                      <span>Oshxonaga</span>
                     </button>
                   )}
                   {order.status === 'cooking' && (
-                    <button type="button" className="btn-quick-action btn-courier" onClick={() => showOrderDetail(order.id)}>
-                      🛵 Kuryer biriktirish
+                    <button type="button" className="btn-quick-action btn-courier" onClick={() => showOrderDetail(order.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Bike size={14} aria-hidden="true" />
+                      <span>Kuryer biriktirish</span>
                     </button>
                   )}
                   {order.status === 'delivering' && (
-                    <button type="button" className="btn-quick-action btn-delivered" onClick={e => handleQuickStatus(order.id, 'delivered', e)}>
-                      ✅ Yetkazildi
+                    <button type="button" className="btn-quick-action btn-delivered" onClick={e => handleQuickStatus(order.id, 'delivered', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      <span>Yetkazildi</span>
                     </button>
                   )}
                   <button type="button" className="btn-quick-action btn-details" onClick={() => showOrderDetail(order.id)}>
@@ -1127,7 +1261,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
     description_ru: item?.description_ru || '',
     description_en: item?.description_en || '',
     price: item?.price != null ? String(item.price) : '',
-    emoji: item?.emoji || (isEdit ? '🍽' : ''),
+    emoji: item?.emoji || '',
     badge: item?.badge || ''
   });
   const [imgTab, setImgTab] = useState<'url' | 'file'>('url');
@@ -1156,11 +1290,11 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
   function handleImageFile(file: File | undefined): void {
     if (!file) return;
     if (file.size > 5 * 1024 * 1024) {
-      showToast("❌ Rasm 5MB dan kichik bo'lishi kerak", 'error');
+      showToast("Rasm 5MB dan kichik bo'lishi kerak", 'error');
       return;
     }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      showToast('❌ Faqat JPG, PNG, WEBP formatlar', 'error');
+      showToast('Faqat JPG, PNG, WEBP formatlar', 'error');
       return;
     }
     setImageFile(file);
@@ -1168,7 +1302,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
     const reader = new FileReader();
     reader.onload = (e) => setPreviewSrc(e.target?.result as string);
     reader.readAsDataURL(file);
-    showToast('✅ Rasm tanlandi, saqlashda yuklanadi', 'success');
+    showToast('Rasm tanlandi, saqlashda yuklanadi', 'success');
   }
 
   function clearImage(): void {
@@ -1181,13 +1315,13 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
   // Rasm faylini serverga yuklaydi — item bazada mavjud bo'lgandan KEYIN chaqiriladi,
   // chunki backend pipeline (WEBP, thumbnail, dedup) item'ning product_code'iga bog'liq.
   async function uploadImageToServer(itemId: string, file: File): Promise<string | null> {
-    showToast('📤 Rasm yuklanmoqda...', 'info');
+    showToast('Rasm yuklanmoqda...', 'info');
     try {
       const data = await apiUploadMenuImage(itemId, file);
-      showToast('✅ Rasm yuklandi!', 'success');
+      showToast('Rasm yuklandi', 'success');
       return data.image_url || null;
     } catch (e) {
-      showToast('❌ Rasm yuklanmadi (mahsulot ma\'lumotlari saqlandi)', 'error');
+      showToast("Rasm yuklanmadi (mahsulot ma'lumotlari saqlandi)", 'error');
       return null;
     }
   }
@@ -1239,8 +1373,8 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       setForm(f => ({ ...f, [k]: e.target.value }));
 
   const imgTabStyle = (active: boolean): React.CSSProperties => ({
-    flex: 1, padding: 8, border: 'none', background: active ? '#FF6B00' : '#2D1500',
-    color: active ? '#fff' : '#FFD4A3', fontSize: 13, fontWeight: 600, cursor: 'pointer'
+    flex: 1, padding: 8, border: 'none', background: active ? '#D9262C' : 'rgba(255,255,255,0.04)',
+    color: active ? '#fff' : '#CBD5E1', fontSize: 13, fontWeight: 600, cursor: 'pointer', transition: 'background 0.15s ease'
   });
 
   return (
@@ -1264,14 +1398,14 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.5rem' }}>
         <div className="form-group"><label>Narx</label><input type="number" className="form-input" required value={form.price} onChange={setField('price')} /></div>
-        <div className="form-group"><label>Emoji</label><input className="form-input" placeholder="🍔" value={form.emoji} onChange={setField('emoji')} /></div>
+        <div className="form-group"><label>Belgisi (ixtiyoriy)</label><input className="form-input" placeholder="Masalan: Hit" value={form.emoji} onChange={setField('emoji')} /></div>
         <div className="form-group">
           <label>Badge</label>
           <select className="form-input" value={form.badge} onChange={setField('badge')}>
-            <option value="">Yo'q</option>
-            <option value="🔥 Hit">🔥 Hit</option>
-            <option value="⭐ Yangi">⭐ Yangi</option>
-            <option value="💰 Arzon">💰 Arzon</option>
+            <option value="">Yo&apos;q</option>
+            <option value="Hit">Hit</option>
+            <option value="Yangi">Yangi</option>
+            <option value="Arzon">Arzon</option>
           </select>
         </div>
       </div>
@@ -1279,30 +1413,35 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       <div style={{ marginBottom: 16 }}>
         <label style={{ color: '#aaa', fontSize: 12, textTransform: 'uppercase', display: 'block', marginBottom: 8 }}>TAOM RASMI</label>
 
-        <div style={{ display: 'flex', gap: 0, marginBottom: 10, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(255,107,0,0.3)' }}>
-          <button type="button" onClick={() => setImgTab('url')} style={imgTabStyle(imgTab === 'url')}>🔗 URL</button>
-          <button type="button" onClick={() => setImgTab('file')} style={imgTabStyle(imgTab === 'file')}>📁 Fayl</button>
+        <div style={{ display: 'flex', gap: 0, marginBottom: 10, borderRadius: 8, overflow: 'hidden', border: '1px solid rgba(217,38,44,0.35)' }}>
+          <button type="button" onClick={() => setImgTab('url')} style={{ ...imgTabStyle(imgTab === 'url'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <Link2 size={14} aria-hidden="true" />
+            <span>URL</span>
+          </button>
+          <button type="button" onClick={() => setImgTab('file')} style={{ ...imgTabStyle(imgTab === 'file'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            <FolderOpen size={14} aria-hidden="true" />
+            <span>Fayl</span>
+          </button>
         </div>
 
         {imgTab === 'url' && (
           <div>
-            <input type="url" placeholder="https://example.com/image.jpg"
-              value={imageUrl} onChange={e => setImageUrl(e.target.value)}
-              style={{ width: '100%', padding: '10px 12px', borderRadius: 8, border: '1px solid rgba(255,107,0,0.3)', background: '#1A0A00', color: '#fff', fontSize: 14, boxSizing: 'border-box' }} />
+            <input type="url" className="form-input" placeholder="https://example.com/image.jpg"
+              value={imageUrl} onChange={e => setImageUrl(e.target.value)} />
           </div>
         )}
 
         {imgTab === 'file' && !previewSrc && (
           <div ref={dropZone}
             onClick={() => fileInput.current?.click()}
-            onDragOver={e => { e.preventDefault(); if (dropZone.current) dropZone.current.style.borderColor = '#FF6B00'; }}
-            onDragLeave={() => { if (dropZone.current) dropZone.current.style.borderColor = 'rgba(255,107,0,0.3)'; }}
-            onDrop={e => { e.preventDefault(); handleImageFile(e.dataTransfer.files[0]); if (dropZone.current) dropZone.current.style.borderColor = 'rgba(255,107,0,0.3)'; }}
-            style={{ border: '2px dashed rgba(255,107,0,0.3)', borderRadius: 8, padding: 24, textAlign: 'center', cursor: 'pointer', transition: 'all 0.2s', background: '#1A0A00' }}>
-            <div style={{ fontSize: 32, marginBottom: 8 }}>📸</div>
-            <div style={{ color: '#FFD4A3', fontSize: 14 }}>Rasmni shu yerga tashlang</div>
-            <div style={{ color: '#666', fontSize: 12, marginTop: 4 }}>yoki bosib tanlang</div>
-            <div style={{ color: '#666', fontSize: 11, marginTop: 4 }}>JPG, PNG, WEBP — max 5MB</div>
+            onDragOver={e => { e.preventDefault(); if (dropZone.current) dropZone.current.style.borderColor = '#D9262C'; }}
+            onDragLeave={() => { if (dropZone.current) dropZone.current.style.borderColor = 'rgba(217,38,44,0.35)'; }}
+            onDrop={e => { e.preventDefault(); handleImageFile(e.dataTransfer.files[0]); if (dropZone.current) dropZone.current.style.borderColor = 'rgba(217,38,44,0.35)'; }}
+            style={{ border: '2px dashed rgba(217,38,44,0.35)', borderRadius: 8, padding: 24, textAlign: 'center', cursor: 'pointer', transition: 'all 0.2s', background: '#141110' }}>
+            <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center', color: '#FF7B80' }}><Camera size={28} aria-hidden="true" /></div>
+            <div style={{ color: '#FAF6F0', fontSize: 14 }}>Rasmni shu yerga tashlang</div>
+            <div style={{ color: '#888', fontSize: 12, marginTop: 4 }}>yoki bosib tanlang</div>
+            <div style={{ color: '#888', fontSize: 11, marginTop: 4 }}>JPG, PNG, WEBP — max 5MB</div>
           </div>
         )}
         <input type="file" ref={fileInput} accept="image/*" style={{ display: 'none' }}
@@ -1310,10 +1449,11 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
 
         {previewSrc && (
           <div style={{ marginTop: 10 }}>
-            <img src={previewSrc} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 8, border: '1px solid rgba(255,107,0,0.3)' }} />
+            <img src={previewSrc} alt="" style={{ width: '100%', maxHeight: 160, objectFit: 'cover', borderRadius: 8, border: '1px solid rgba(217,38,44,0.35)' }} />
             <button type="button" onClick={clearImage}
-              style={{ width: '100%', marginTop: 6, padding: 6, borderRadius: 6, border: 'none', background: '#3D1500', color: '#FFD4A3', cursor: 'pointer', fontSize: 13 }}>
-              ✕ Rasmni olib tashlash
+              style={{ width: '100%', marginTop: 6, padding: 8, borderRadius: 6, border: 'none', background: '#2A1818', color: '#FF7B80', cursor: 'pointer', fontSize: 13, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <X size={14} aria-hidden="true" />
+              <span>Rasmni olib tashlash</span>
             </button>
           </div>
         )}
@@ -1403,7 +1543,7 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>🍽</span>
+            <UtensilsCrossed size={22} aria-hidden="true" />
             <span>Menyu & Mahsulotlar</span>
           </div>
           <div className="page-header-subtitle">
@@ -1411,9 +1551,12 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
           </div>
         </div>
         <div className="page-header-right">
-          <button className="btn btn-outline sm" onClick={() => { void loadMenu(); void loadCategories(); }}>↻ Yangilash</button>
+          <button className="btn btn-outline sm" onClick={() => { void loadMenu(); void loadCategories(); }}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Yangilash</span>
+          </button>
           <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', fontSize: '0.85rem' }}>🔍</span>
+            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', display: 'inline-flex' }}><Search size={15} aria-hidden="true" /></span>
             <input
               type="search"
               className="form-input"
@@ -1475,11 +1618,11 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
                 {item.image_url ? (
                   <img src={item.image_url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 ) : (
-                  <span style={{ fontSize: '3rem' }}>{item.emoji || '🍽'}</span>
+                  <UtensilsCrossed size={36} color="var(--gray)" aria-hidden="true" />
                 )}
                 {item.badge && (
-                  <span style={{ position: 'absolute', top: 10, left: 10, background: 'rgba(255, 107, 0, 0.9)', color: '#fff', fontSize: '0.72rem', fontWeight: 800, padding: '3px 8px', borderRadius: 6, backdropFilter: 'blur(4px)' }}>
-                    {item.badge}
+                  <span style={{ position: 'absolute', top: 10, left: 10, background: 'rgba(166, 13, 18, 0.92)', color: '#fff', fontSize: '0.72rem', fontWeight: 800, padding: '3px 8px', borderRadius: 6, backdropFilter: 'blur(4px)' }}>
+                    {item.badge.replace(/\p{Extended_Pictographic}/gu, '').trim() || item.badge}
                   </span>
                 )}
                 <span style={{ position: 'absolute', top: 10, right: 10, background: item.is_available ? 'rgba(16, 185, 129, 0.9)' : 'rgba(239, 68, 68, 0.9)', color: '#fff', fontSize: '0.68rem', fontWeight: 700, padding: '2px 7px', borderRadius: 6 }}>
@@ -1498,7 +1641,7 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
                 </div>
                 <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem' }}>
                   <button className="btn btn-outline sm" style={{ flex: 1 }} onClick={() => openMenuFormModal(item)}>Tahrirlash</button>
-                  <button className="btn btn-danger sm" onClick={() => deleteItem(item.id)} title="O'chirish">🗑</button>
+                  <button className="btn btn-danger sm" onClick={() => deleteItem(item.id)} title="O'chirish" aria-label="O'chirish"><Trash2 size={14} aria-hidden="true" /></button>
                 </div>
               </div>
             </div>
@@ -1545,7 +1688,7 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>👥</span>
+            <UsersIcon size={22} aria-hidden="true" />
             <span>Mijozlar Bazasi</span>
           </div>
           <div className="page-header-subtitle">
@@ -1553,9 +1696,12 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
           </div>
         </div>
         <div className="page-header-right">
-          <button className="btn btn-outline sm" onClick={() => void loadUsers()}>↻ Yangilash</button>
+          <button className="btn btn-outline sm" onClick={() => void loadUsers()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Yangilash</span>
+          </button>
           <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', fontSize: '0.85rem' }}>🔍</span>
+            <span style={{ position: 'absolute', left: '0.75rem', color: 'var(--gray)', pointerEvents: 'none', display: 'inline-flex' }}><Search size={15} aria-hidden="true" /></span>
             <input
               type="search"
               className="form-input"
@@ -1631,8 +1777,9 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
                   {(u.total_spent || 0).toLocaleString()} <small style={{ color: 'var(--gray)', fontWeight: 500 }}>so'm</small>
                 </td>
                 <td>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '2px 8px', borderRadius: 999, background: 'rgba(255,107,0,0.12)', border: '1px solid rgba(255,107,0,0.25)', color: '#FFB800', fontWeight: 700, fontSize: '0.78rem' }}>
-                    ⭐ {u.loyalty_points || 0}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '2px 8px', borderRadius: 999, background: 'rgba(244,169,0,0.14)', border: '1px solid rgba(244,169,0,0.3)', color: '#FFB800', fontWeight: 700, fontSize: '0.78rem' }}>
+                    <Star size={12} fill="#FFB800" aria-hidden="true" />
+                    <span>{u.loyalty_points || 0}</span>
                   </span>
                 </td>
                 <td style={{ color: 'var(--gray)', fontSize: '0.82rem' }}>
@@ -1668,19 +1815,29 @@ function CouponFormBody({ saveRef, ctx, reload }: {
   reload: () => void;
 }) {
   const { showToast, closeModal } = ctx;
-  const [form, setForm] = useState({ code: '', discount_type: 'percent' as 'percent' | 'fixed', discount_value: '' });
+  const [form, setForm] = useState({
+    code: '',
+    discount_type: 'percent' as 'percent' | 'fixed',
+    discount_value: '',
+    min_order_amount: '0',
+    max_uses: '100',
+  });
 
   saveRef.current = async () => {
     const code = form.code.trim().toUpperCase();
-    const value = parseInt(form.discount_value);
+    const value = parseInt(form.discount_value, 10);
+    const minOrder = Math.max(0, parseInt(form.min_order_amount || '0', 10) || 0);
+    const maxUses = parseInt(form.max_uses, 10);
     if (!code) { showToast('Kupon kodini kiriting!', 'error'); return; }
     if (isNaN(value) || value <= 0) { showToast("To'g'ri qiymat kiriting!", 'error'); return; }
     if (form.discount_type === 'percent' && value > 100) { showToast('Foiz 100 dan oshmasligi kerak!', 'error'); return; }
+    if (isNaN(maxUses) || maxUses < 1) { showToast("Limit kamida 1 bo'lishi kerak!", 'error'); return; }
     const data = {
       code,
       discount_type: form.discount_type,
       discount_value: value,
-      max_uses: 100,
+      min_order_amount: minOrder,
+      max_uses: maxUses,
       used_count: 0,
       is_active: true
     };
@@ -1695,15 +1852,33 @@ function CouponFormBody({ saveRef, ctx, reload }: {
 
   return (
     <form onSubmit={e => e.preventDefault()}>
-      <div className="form-group"><label>Kod</label><input className="form-input" value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value }))} /></div>
       <div className="form-group">
-        <label>Turi</label>
-        <select className="form-select" value={form.discount_type} onChange={e => setForm(f => ({ ...f, discount_type: e.target.value as 'percent' | 'fixed' }))}>
-          <option value="percent">Foiz (%)</option>
-          <option value="fixed">Summa (sum)</option>
-        </select>
+        <label>Kod</label>
+        <input className="form-input" placeholder="GUSTO15" value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))} />
       </div>
-      <div className="form-group"><label>Qiymat</label><input type="number" className="form-input" value={form.discount_value} onChange={e => setForm(f => ({ ...f, discount_value: e.target.value }))} /></div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+        <div className="form-group">
+          <label>Turi</label>
+          <select className="form-select" value={form.discount_type} onChange={e => setForm(f => ({ ...f, discount_type: e.target.value as 'percent' | 'fixed' }))}>
+            <option value="percent">Foiz (%)</option>
+            <option value="fixed">Summa (so&apos;m)</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label>Qiymat</label>
+          <input type="number" min={1} className="form-input" placeholder={form.discount_type === 'percent' ? '15' : '25000'} value={form.discount_value} onChange={e => setForm(f => ({ ...f, discount_value: e.target.value }))} />
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+        <div className="form-group">
+          <label>Minimal buyurtma (so&apos;m)</label>
+          <input type="number" min={0} className="form-input" value={form.min_order_amount} onChange={e => setForm(f => ({ ...f, min_order_amount: e.target.value }))} />
+        </div>
+        <div className="form-group">
+          <label>Foydalanish limiti (ta)</label>
+          <input type="number" min={1} className="form-input" value={form.max_uses} onChange={e => setForm(f => ({ ...f, max_uses: e.target.value }))} />
+        </div>
+      </div>
     </form>
   );
 }
@@ -1750,7 +1925,7 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>🎟</span>
+            <Ticket size={22} aria-hidden="true" />
             <span>Kuponlar & Promokodlar</span>
           </div>
           <div className="page-header-subtitle">
@@ -1758,8 +1933,14 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
           </div>
         </div>
         <div className="page-header-right">
-          <button className="btn btn-outline sm" onClick={() => void loadCoupons()}>↻ Yangilash</button>
-          <button className="btn btn-primary" onClick={openAddCouponModal}>+ Yangi kupon</button>
+          <button className="btn btn-outline sm" onClick={() => void loadCoupons()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Yangilash</span>
+          </button>
+          <button className="btn btn-primary" onClick={openAddCouponModal}>
+            <Plus size={15} aria-hidden="true" />
+            <span>Yangi kupon</span>
+          </button>
         </div>
       </div>
 
@@ -1805,12 +1986,17 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
               return (
                 <tr key={c.id}>
                   <td>
-                    <span style={{ display: 'inline-block', padding: '0.3rem 0.65rem', borderRadius: 8, background: 'rgba(255, 107, 0, 0.12)', border: '1px solid rgba(255, 107, 0, 0.25)', color: '#FF922B', fontWeight: 800, letterSpacing: '0.05em', fontFamily: 'monospace', fontSize: '0.9rem' }}>
+                    <span style={{ display: 'inline-block', padding: '0.3rem 0.65rem', borderRadius: 8, background: 'rgba(217, 38, 44, 0.14)', border: '1px solid rgba(217, 38, 44, 0.3)', color: '#FF7B80', fontWeight: 800, letterSpacing: '0.05em', fontFamily: 'monospace', fontSize: '0.9rem' }}>
                       {c.code}
                     </span>
                   </td>
                   <td style={{ fontWeight: 700, color: '#fff' }}>
-                    {c.discount_type === 'percent' ? `${c.discount_value}%` : `${c.discount_value.toLocaleString()} so'm`}
+                    <div>{c.discount_type === 'percent' ? `${c.discount_value}%` : `${c.discount_value.toLocaleString()} so'm`}</div>
+                    {(c.min_order_amount ?? 0) > 0 && (
+                      <div style={{ fontSize: '0.73rem', color: 'var(--gray)', fontWeight: 500, marginTop: 2 }}>
+                        Min: {(c.min_order_amount ?? 0).toLocaleString()} so&apos;m
+                      </div>
+                    )}
                   </td>
                   <td>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: '120px' }}>
@@ -1830,7 +2016,8 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
                   </td>
                   <td>
                     <button className="btn btn-danger sm" onClick={() => deleteCoupon(c.id)} title="O'chirish">
-                      🗑 O'chirish
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>O&apos;chirish</span>
                     </button>
                   </td>
                 </tr>
@@ -1849,6 +2036,25 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
   const { showToast } = ctx;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  function insertTag(openTag: string, closeTag: string, placeholder: string): void {
+    const el = textareaRef.current;
+    if (!el) {
+      setText(prev => `${prev}${openTag}${placeholder}${closeTag}`);
+      return;
+    }
+    const start = el.selectionStart ?? text.length;
+    const end = el.selectionEnd ?? text.length;
+    const selected = text.slice(start, end) || placeholder;
+    const next = `${text.slice(0, start)}${openTag}${selected}${closeTag}${text.slice(end)}`;
+    setText(next);
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const cursorPos = start + openTag.length + selected.length + closeTag.length;
+      el.setSelectionRange(cursorPos, cursorPos);
+    });
+  }
 
   async function sendBroadcast(): Promise<void> {
     if (!text.trim()) { showToast('Xabar matnini kiriting!', 'error'); return; }
@@ -1870,7 +2076,7 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>📢</span>
+            <Megaphone size={22} aria-hidden="true" />
             <span>Ommaviy Xabarnoma</span>
           </div>
           <div className="page-header-subtitle">
@@ -1882,25 +2088,35 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(300px, 1.2fr) minmax(280px, 1fr)', gap: '1.5rem', alignItems: 'start' }}>
         <div className="stat-card">
           <div className="form-group">
-            <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span>Xabar matni</span>
-              <span style={{ fontSize: '0.75rem', color: 'var(--gray)' }}>{text.length} ta belgi</span>
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>Xabar matni</label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-outline sm" onClick={() => insertTag('<b>', '</b>', 'muhim matn')} title="Qalin shrift">&lt;b&gt; Qalin</button>
+                <button type="button" className="btn btn-outline sm" onClick={() => insertTag('<i>', '</i>', 'izoh')} title="Kursiv shrift">&lt;i&gt; Kursiv</button>
+                <button type="button" className="btn btn-outline sm" onClick={() => insertTag('<code>', '</code>', 'GUSTO15')} title="Kod / Promokod">&lt;code&gt;</button>
+                <span style={{ fontSize: '0.75rem', color: 'var(--gray)', marginLeft: 4 }}>{text.length} belgi</span>
+              </div>
+            </div>
             <textarea
+              ref={textareaRef}
               className="form-textarea"
               rows={9}
               placeholder="Assalomu alaykum! Bugun barcha buyurtmalarga 15% chegirma..."
               value={text}
               onChange={e => setText(e.target.value)}
             />
+            <div style={{ fontSize: '0.74rem', color: 'var(--gray)', marginTop: 6 }}>
+              Telegram HTML formatini qo&apos;llab-quvvatlaydi: <code>&lt;b&gt;</code>, <code>&lt;i&gt;</code>, <code>&lt;code&gt;</code>
+            </div>
           </div>
           <button
             className="btn btn-primary"
             disabled={sending || !text.trim()}
             onClick={sendBroadcast}
-            style={{ width: '100%', padding: '0.8rem' }}
+            style={{ width: '100%', padding: '0.8rem', justifyContent: 'center' }}
           >
-            {sending ? '⏳ Yuborilmoqda...' : '🚀 Xabarni barcha foydalanuvchilarga yuborish'}
+            <Send size={16} aria-hidden="true" />
+            <span>{sending ? 'Yuborilmoqda...' : 'Xabarni barcha foydalanuvchilarga yuborish'}</span>
           </button>
         </div>
 
@@ -1910,11 +2126,11 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
           </div>
           <div style={{ background: '#0F172A', borderRadius: 12, padding: 14, border: '1px solid rgba(255,255,255,0.08)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <div style={{ width: 30, height: 30, borderRadius: '50%', background: '#FF6B00', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.9rem' }}>
-                🍔
+              <div style={{ width: 30, height: 30, borderRadius: '50%', background: '#A60D12', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.78rem', fontWeight: 900, color: '#fff' }}>
+                G
               </div>
               <div>
-                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fff' }}>Food City Bot</div>
+                <div style={{ fontSize: '0.82rem', fontWeight: 700, color: '#fff' }}>GUSTO Bot</div>
                 <div style={{ fontSize: '0.7rem', color: '#10B981' }}>bot</div>
               </div>
             </div>
@@ -1985,7 +2201,7 @@ export function Couriers({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>🛵</span>
+            <Truck size={22} aria-hidden="true" />
             <span>Kuryerlar Boshqaruvi</span>
           </div>
           <div className="page-header-subtitle">
@@ -1993,13 +2209,16 @@ export function Couriers({ ctx }: { ctx: AdminCtx }) {
           </div>
         </div>
         <div className="page-header-right">
-          <button className="btn btn-outline sm" onClick={() => void loadCouriers()}>↻ Yangilash</button>
+          <button className="btn btn-outline sm" onClick={() => void loadCouriers()}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>Yangilash</span>
+          </button>
         </div>
       </div>
 
       <div className="stat-card" style={{ maxWidth: 650, marginBottom: '1.75rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: 6 }}>
-          <span style={{ fontSize: '1.15rem' }}>➕</span>
+          <Plus size={18} color="var(--primary)" aria-hidden="true" />
           <span style={{ fontWeight: 750, color: '#fff', fontSize: '0.95rem' }}>Yangi kuryer tayinlash</span>
         </div>
         <p style={{ fontSize: '0.82rem', color: 'var(--gray)', marginBottom: '1rem', lineHeight: 1.5 }}>
@@ -2016,7 +2235,7 @@ export function Couriers({ ctx }: { ctx: AdminCtx }) {
             onKeyDown={e => { if (e.key === 'Enter') addCourier(); }}
           />
           <button className="btn btn-primary" disabled={busy} onClick={addCourier}>
-            {busy ? '⏳ Qo\'shilmoqda...' : 'Qo\'shish'}
+            {busy ? "Qo'shilmoqda..." : "Qo'shish"}
           </button>
         </div>
       </div>
@@ -2062,8 +2281,8 @@ export function Couriers({ ctx }: { ctx: AdminCtx }) {
               <tr key={c.user_id}>
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                    <div style={{ width: 32, height: 32, borderRadius: 8, background: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#60A5FA', fontSize: '0.8rem' }}>
-                      🛵
+                    <div style={{ width: 32, height: 32, borderRadius: 8, background: 'rgba(59, 130, 246, 0.15)', border: '1px solid rgba(59, 130, 246, 0.25)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#60A5FA' }}>
+                      <Bike size={16} aria-hidden="true" />
                     </div>
                     <strong style={{ color: '#fff' }}>{c.users?.full_name || "Noma'lum"}</strong>
                   </div>
@@ -2079,7 +2298,8 @@ export function Couriers({ ctx }: { ctx: AdminCtx }) {
                 </td>
                 <td>
                   <button className="btn btn-danger sm" onClick={() => removeCourier(c.user_id)} title="O'chirish">
-                    🗑 O'chirish
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>O&apos;chirish</span>
                   </button>
                 </td>
               </tr>
@@ -2151,7 +2371,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>⚙️</span>
+            <SettingsIcon size={22} aria-hidden="true" />
             <span>Tizim Sozlamalari</span>
           </div>
           <div className="page-header-subtitle">
@@ -2166,11 +2386,11 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: '1.3rem' }}>🟢</span>
+                <Smartphone size={18} color="#00B159" aria-hidden="true" />
                 <strong style={{ fontSize: '1.05rem', color: '#00B159' }}>Click Merchant</strong>
               </div>
-              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: clickIsConfigured ? 'rgba(0,177,89,0.15)' : 'rgba(239,68,68,0.15)', color: clickIsConfigured ? '#00B159' : '#EF4444', border: `1px solid ${clickIsConfigured ? 'rgba(0,177,89,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
-                {clickIsConfigured ? '✅ Faol' : '❌ Ulanmagan'}
+              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: clickIsConfigured ? 'rgba(0,177,89,0.15)' : 'rgba(239,68,68,0.15)', color: clickIsConfigured ? '#00B159' : '#EF4444', border: `1px solid ${clickIsConfigured ? 'rgba(0,177,89,0.3)' : 'rgba(239,68,68,0.3)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {clickIsConfigured ? <><CheckCircle2 size={12} aria-hidden="true" /> Faol</> : <><XCircle size={12} aria-hidden="true" /> Ulanmagan</>}
               </span>
             </div>
             <p style={{ fontSize: '0.8rem', color: 'var(--gray)', marginBottom: 14 }}>
@@ -2200,11 +2420,11 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ fontSize: '1.3rem' }}>🔵</span>
+                <CreditCard size={18} color="#00CCCC" aria-hidden="true" />
                 <strong style={{ fontSize: '1.05rem', color: '#00CCCC' }}>Payme Business</strong>
               </div>
-              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: paymeIsConfigured ? 'rgba(0,204,204,0.15)' : 'rgba(239,68,68,0.15)', color: paymeIsConfigured ? '#00CCCC' : '#EF4444', border: `1px solid ${paymeIsConfigured ? 'rgba(0,204,204,0.3)' : 'rgba(239,68,68,0.3)'}` }}>
-                {paymeIsConfigured ? '✅ Faol' : '❌ Ulanmagan'}
+              <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: paymeIsConfigured ? 'rgba(0,204,204,0.15)' : 'rgba(239,68,68,0.15)', color: paymeIsConfigured ? '#00CCCC' : '#EF4444', border: `1px solid ${paymeIsConfigured ? 'rgba(0,204,204,0.3)' : 'rgba(239,68,68,0.3)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {paymeIsConfigured ? <><CheckCircle2 size={12} aria-hidden="true" /> Faol</> : <><XCircle size={12} aria-hidden="true" /> Ulanmagan</>}
               </span>
             </div>
             <p style={{ fontSize: '0.8rem', color: 'var(--gray)', marginBottom: 14 }}>
@@ -2233,12 +2453,26 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
         <div style={{ gridColumn: '1 / -1' }}>
           <button
             className="btn btn-primary"
-            style={{ width: '100%', padding: '0.85rem' }}
+            style={{ width: '100%', padding: '0.85rem', justifyContent: 'center' }}
             disabled={busy || !loaded}
             onClick={saveClickPayme}
           >
-            {busy ? '⏳ Saqlanmoqda...' : '💾 Click & Payme sozlamalarini saqlash'}
+            <Save size={16} aria-hidden="true" />
+            <span>{busy ? 'Saqlanmoqda...' : 'Click & Payme sozlamalarini saqlash'}</span>
           </button>
+        </div>
+
+        <div className="stat-card" style={{ gridColumn: '1 / -1', borderColor: 'rgba(255, 255, 255, 0.1)' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+            <Info size={18} color="#93C5FD" style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+            <div>
+              <strong style={{ color: '#fff', fontSize: '0.92rem' }}>Do&apos;kon, ish vaqti va yetkazib berish parametrlari</strong>
+              <p style={{ fontSize: '0.82rem', color: 'var(--gray)', marginTop: 4, lineHeight: 1.55 }}>
+                Ish vaqti, filiallar manzili, aloqa raqamlari va yetkazib berish narxi hozirda serverdagi <code>.env</code> muhit o&apos;zgaruvchilari orqali boshqariladi.
+                Ushbu bo&apos;limda faqat Click va Payme to&apos;lov tizimi rekvizitlari saqlanadi.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </>

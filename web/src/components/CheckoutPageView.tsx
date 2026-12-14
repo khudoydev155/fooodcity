@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import { TelegramVerifyStep } from './TelegramVerifyStep';
+import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input, Textarea } from './ui/input';
+import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import { useCart } from '@/context/CartContext';
 import {
@@ -71,17 +73,17 @@ function CheckoutSkeleton() {
       <div className="space-y-5 lg:col-span-7">
         {[0, 1, 2].map((idx) => (
           <Card key={idx} className="space-y-4 p-6">
-            <div className="fc-skeleton h-5 w-1/3 rounded-lg" />
-            <div className="fc-skeleton h-11 w-full rounded-2xl" />
-            <div className="fc-skeleton h-11 w-2/3 rounded-2xl" />
+            <Skeleton className="h-5 w-1/3 rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-2xl" />
+            <Skeleton className="h-11 w-2/3 rounded-2xl" />
           </Card>
         ))}
       </div>
       <div className="lg:col-span-5">
         <Card className="space-y-4 p-6">
-          <div className="fc-skeleton h-5 w-1/2 rounded-lg" />
-          <div className="fc-skeleton h-20 w-full rounded-2xl" />
-          <div className="fc-skeleton h-13 w-full rounded-2xl" />
+          <Skeleton className="h-5 w-1/2 rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-13 w-full rounded-2xl" />
         </Card>
       </div>
     </div>
@@ -462,30 +464,24 @@ export function CheckoutPageView({
 
       {/* Store Closed Gate */}
       {!storeOpen ? (
-        <div
-          role="alert"
-          className="fc-animate-scale-in rounded-3xl border border-[var(--primary)]/40 bg-[var(--primary)]/10 p-5 text-[var(--primary-text)]"
-        >
+        <Alert variant="destructive" className="fc-animate-scale-in flex-col gap-1 p-5">
           <p className="text-base font-black">{ct.storeClosedTitle}</p>
-          <p className="mt-1 text-sm font-semibold">
+          <p className="text-sm font-semibold">
             {config.disabled_message || ct.storeClosedFallback}
           </p>
-        </div>
+        </Alert>
       ) : null}
 
       {/* Cart Conflict / Sync Warning */}
       {subState.phase === 'cart_conflict' ||
       (syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0)) ? (
-        <div
-          role="alert"
-          className="fc-animate-scale-in flex items-start gap-3 rounded-3xl border border-[var(--accent)]/60 bg-[var(--accent)]/12 p-4 text-xs"
-        >
+        <Alert variant="warning" className="fc-animate-scale-in">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
           <div className="space-y-1">
             <p className="font-black text-[var(--accent-text)]">{ct.conflictTitle}</p>
             {subState.error ? <p className="font-semibold text-[var(--text)]">{subState.error}</p> : null}
           </div>
-        </div>
+        </Alert>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-12">

@@ -20,6 +20,7 @@ import {
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
+import { Skeleton } from './ui/skeleton';
 import { sanitizeExternalHref, type WebOrderStatusData } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import { formatPrice, getLocalizedField, type Locale } from '@/lib/i18n';
@@ -33,26 +34,26 @@ function TrackingSkeleton() {
       <Card className="space-y-6 p-6 sm:p-8">
         <div className="flex items-center justify-between gap-4">
           <div className="space-y-2">
-            <div className="fc-skeleton h-3 w-28 rounded-md" />
-            <div className="fc-skeleton h-8 w-44 rounded-xl" />
+            <Skeleton className="h-3 w-28 rounded-md" />
+            <Skeleton className="h-8 w-44 rounded-xl" />
           </div>
-          <div className="fc-skeleton h-9 w-24 rounded-xl" />
+          <Skeleton className="h-9 w-24 rounded-xl" />
         </div>
         <div className="grid gap-3 sm:grid-cols-5">
           {[0, 1, 2, 3, 4].map((idx) => (
-            <div key={idx} className="fc-skeleton h-20 rounded-2xl" />
+            <Skeleton key={idx} className="h-20 rounded-2xl" />
           ))}
         </div>
       </Card>
       <div className="grid gap-6 lg:grid-cols-12">
         <Card className="space-y-3 p-6 lg:col-span-7">
-          <div className="fc-skeleton h-5 w-1/3 rounded-lg" />
-          <div className="fc-skeleton h-16 w-full rounded-2xl" />
-          <div className="fc-skeleton h-12 w-full rounded-2xl" />
+          <Skeleton className="h-5 w-1/3 rounded-lg" />
+          <Skeleton className="h-16 w-full rounded-2xl" />
+          <Skeleton className="h-12 w-full rounded-2xl" />
         </Card>
         <Card className="space-y-3 p-6 lg:col-span-5">
-          <div className="fc-skeleton h-24 w-full rounded-2xl" />
-          <div className="fc-skeleton h-11 w-full rounded-2xl" />
+          <Skeleton className="h-24 w-full rounded-2xl" />
+          <Skeleton className="h-11 w-full rounded-2xl" />
         </Card>
       </div>
     </div>

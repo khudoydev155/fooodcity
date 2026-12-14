@@ -4,7 +4,7 @@ import { API_BASE, apiGet, logout } from './api';
 import type { AdminCtx, AdminOrder, ToastType, AdminRole } from './types';
 import { Dashboard, Orders, MenuView, Users, Coupons, Broadcast, Couriers, Settings } from './views';
 import { HashRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, ShoppingBag, Menu, Users as UsersIcon, Tag, Megaphone as BroadcastIcon, Truck, Settings as SettingsIcon, Images } from 'lucide-react';
+import { LayoutDashboard, ShoppingBag, Menu, Users as UsersIcon, Tag, Megaphone as BroadcastIcon, Truck, Settings as SettingsIcon, Images, CheckCircle2, XCircle, Info, Volume2, VolumeX, X, LogOut } from 'lucide-react';
 import CourierApp from './courier';
 import { playBeep } from './notifications';
 import { Promotions } from './promotions';
@@ -88,7 +88,9 @@ function ToastContainer({ toasts }: { toasts: ToastItem[] }) {
       {toasts.map(t => (
         <div key={t.id} className="toast"
           style={{ backgroundColor: t.type === 'success' ? 'var(--success)' : t.type === 'error' ? 'var(--error)' : 'var(--info)' }}>
-          <span>{t.type === 'success' ? '✅' : t.type === 'error' ? '❌' : 'ℹ️'}</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+            {t.type === 'success' ? <CheckCircle2 size={16} aria-hidden="true" /> : t.type === 'error' ? <XCircle size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}
+          </span>
           <span>{t.msg}</span>
         </div>
       ))}
@@ -175,9 +177,15 @@ function Login({ onAuth, showToast }: {
   return (
     <section id="login-page">
       <div className="login-card">
-        <div className="login-logo">🍔</div>
-        <h1 className="login-title">FOOOD CITY</h1>
-        <p className="login-subtitle">Restaurant Admin Management Panel</p>
+        <div className="login-logo" style={{ display: 'flex', justifyContent: 'center' }}>
+          <img
+            src="/images/gusto-logo.webp"
+            alt="GUSTO BY EGO"
+            style={{ width: 84, height: 84, borderRadius: 20, objectFit: 'contain', background: '#FFFFFF', padding: 4 }}
+          />
+        </div>
+        <h1 className="login-title">GUSTO</h1>
+        <p className="login-subtitle">BY EGO • Restaurant Admin Panel</p>
         {temporaryHost && (
           <p className="login-host-notice">
             Vaqtinchalik yoki lokal manzilda Telegram login domeni tasdiqlanmagan bo'lishi mumkin.
@@ -219,6 +227,13 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
   const [refreshTick, setRefreshTick] = useState(0);
   const location = useLocation();
   const currentPage = location.pathname.replace(/^\//, '') || 'dashboard';
+  const currentPageRef = useRef(currentPage);
+  currentPageRef.current = currentPage;
+  const mainContentRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    mainContentRef.current?.scrollTo({ top: 0 });
+  }, [currentPage]);
 
   const openModal = useCallback((title: string, body: ReactNode, footer: ReactNode = null) => {
     setModal({ title, body, footer });
@@ -276,13 +291,13 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
           playBeep();
         }
         const msg = freshOrders.length === 1
-          ? `🔔 Yangi buyurtma keldi: #${freshOrders[0].id}`
-          : `🔔 ${freshOrders.length} ta yangi buyurtma keldi!`;
+          ? `Yangi buyurtma keldi: #${freshOrders[0].id}`
+          : `${freshOrders.length} ta yangi buyurtma keldi!`;
         showToast(msg, 'success');
         if (window.Notification && Notification.permission === 'granted') {
-          new Notification('🍔 Yangi Buyurtma!', { body: msg });
+          new Notification('GUSTO — Yangi Buyurtma', { body: msg });
         }
-        if (currentPage === 'orders' || currentPage === 'dashboard') {
+        if (currentPageRef.current === 'orders' || currentPageRef.current === 'dashboard') {
           setRefreshTick(t => t + 1);
         }
       } catch (e) {
@@ -293,7 +308,7 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
     checkForNewOrders();
     const interval = setInterval(checkForNewOrders, 10000);
     return () => clearInterval(interval);
-  }, [showToast, currentPage]);
+  }, [showToast]);
 
   const ctx: AdminCtx = { showToast, openModal, closeModal, refreshTick, bumpRefresh };
 
@@ -311,10 +326,12 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
       <main id="app">
         <aside className="sidebar">
           <div className="sidebar-brand">
-            <div className="sidebar-brand-badge">🍔</div>
+            <div className="sidebar-brand-badge" style={{ background: '#161211', border: '1px solid rgba(217,38,44,0.45)', overflow: 'hidden', padding: 2 }}>
+              <img src="/images/gusto-logo.webp" alt="GUSTO" style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 8, background: '#fff' }} />
+            </div>
             <div className="sidebar-brand-info">
-              <span className="sidebar-brand-title">Food City</span>
-              <span className="sidebar-brand-sub">Admin Panel</span>
+              <span className="sidebar-brand-title">GUSTO</span>
+              <span className="sidebar-brand-sub">BY EGO • Admin</span>
             </div>
           </div>
 
@@ -325,7 +342,12 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
                 <ul style={{ listStyle: 'none' }}>
                   {section.items.map(n => (
                     <li key={n.page} className={`nav-item${currentPage === n.page ? ' active' : ''}`}>
-                      <Link to={`/${n.page}`} className="nav-link">
+                      <Link
+                        to={`/${n.page}`}
+                        className="nav-link"
+                        title={n.label}
+                        aria-current={currentPage === n.page ? 'page' : undefined}
+                      >
                         {n.icon}
                         <span>{n.label}</span>
                       </Link>
@@ -356,7 +378,7 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
                 onClick={toggleMute}
                 title={isMuted ? "Ovozli bildirishnomani yoqish" : "Ovozli bildirishnomani o'chirish"}
               >
-                <span>{isMuted ? '🔇' : '🔊'}</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center' }}>{isMuted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}</span>
                 <span>{isMuted ? "O'chiq" : "Yoniq"}</span>
               </button>
               <button
@@ -365,26 +387,28 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
                 onClick={() => { logout(); onAuth(''); }}
                 title="Tizimdan chiqish"
               >
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                <LogOut size={15} aria-hidden="true" />
                 <span>Chiqish</span>
               </button>
             </div>
           </div>
         </aside>
 
-        <section className="main-content">
-          <Routes>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
-            <Route path="/dashboard" element={<Dashboard ctx={ctx} />} />
-            <Route path="/orders" element={<Orders ctx={ctx} />} />
-            <Route path="/menu" element={<MenuView ctx={ctx} />} />
-            <Route path="/promotions" element={<Promotions ctx={ctx} />} />
-            <Route path="/users" element={<Users ctx={ctx} />} />
-            <Route path="/coupons" element={<Coupons ctx={ctx} />} />
-            <Route path="/couriers" element={<Couriers ctx={ctx} />} />
-            <Route path="/broadcast" element={<Broadcast ctx={ctx} />} />
-            <Route path="/settings" element={<Settings ctx={ctx} />} />
-          </Routes>
+        <section className="main-content" ref={mainContentRef}>
+          <div key={currentPage} className="admin-view-enter">
+            <Routes>
+              <Route path="/" element={<Navigate to="/dashboard" replace />} />
+              <Route path="/dashboard" element={<Dashboard ctx={ctx} />} />
+              <Route path="/orders" element={<Orders ctx={ctx} />} />
+              <Route path="/menu" element={<MenuView ctx={ctx} />} />
+              <Route path="/promotions" element={<Promotions ctx={ctx} />} />
+              <Route path="/users" element={<Users ctx={ctx} />} />
+              <Route path="/coupons" element={<Coupons ctx={ctx} />} />
+              <Route path="/couriers" element={<Couriers ctx={ctx} />} />
+              <Route path="/broadcast" element={<Broadcast ctx={ctx} />} />
+              <Route path="/settings" element={<Settings ctx={ctx} />} />
+            </Routes>
+          </div>
         </section>
       </main>
 
@@ -393,7 +417,9 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
           <div className="modal">
             <div className="modal-header">
               <h3>{modal.title}</h3>
-              <button className="btn btn-outline" onClick={closeModal} style={{ padding: '0.25rem 0.5rem' }}>✕</button>
+              <button className="btn btn-outline" onClick={closeModal} style={{ padding: '0.35rem 0.5rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Yopish">
+                <X size={16} aria-hidden="true" />
+              </button>
             </div>
             <div className="modal-body">{modal.body}</div>
             <div className="modal-footer">{modal.footer}</div>

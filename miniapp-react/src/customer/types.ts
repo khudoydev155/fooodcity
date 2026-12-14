@@ -90,7 +90,27 @@ export interface Profile {
 
 export interface Avatar {
   id: string;
-  emoji: string;
+  icon:
+    | 'user'
+    | 'smile'
+    | 'briefcase'
+    | 'chef'
+    | 'code'
+    | 'award'
+    | 'music'
+    | 'search'
+    | 'rocket'
+    | 'crown'
+    | 'heart'
+    | 'sparkles'
+    | 'palette'
+    | 'graduation'
+    | 'shield'
+    | 'flame'
+    | 'star'
+    | 'zap'
+    | 'coffee'
+    | 'compass';
   bg: string;
   label: string;
 }

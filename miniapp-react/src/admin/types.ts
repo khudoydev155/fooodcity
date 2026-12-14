@@ -92,6 +92,7 @@ export interface AdminCoupon {
   code: string;
   discount_type: 'percent' | 'fixed';
   discount_value: number;
+  min_order_amount?: number | null;
   used_count: number;
   max_uses: number;
   is_active: boolean;

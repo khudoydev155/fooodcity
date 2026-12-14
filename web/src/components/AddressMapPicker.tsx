@@ -8,7 +8,7 @@ import { checkDeliveryZone, DEFAULT_MAP_CENTER, reverseGeocodeNominatim, type La
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import type { Locale } from '@/lib/i18n';
 
-const PIN_SVG = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 0C7.163 0 0 7.163 0 16C0 27.2 14.5 39 15.118 39.495C15.635 39.91 16.365 39.91 16.882 39.495C17.5 39 32 27.2 32 16C32 7.163 24.837 0 16 0Z" fill="#F32227"/><circle cx="16" cy="15.5" r="6" fill="#FFFFFF"/></svg>`;
+const PIN_SVG = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M16 0C7.163 0 0 7.163 0 16C0 27.2 14.5 39 15.118 39.495C15.635 39.91 16.365 39.91 16.882 39.495C17.5 39 32 27.2 32 16C32 7.163 24.837 0 16 0Z" fill="#A60D12"/><circle cx="16" cy="15.5" r="6" fill="#FFFFFF"/></svg>`;
 
 export function AddressMapPicker({
   locale,

@@ -4,10 +4,11 @@ import { AtSign, Clock3, MapPin, Phone, Send } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import { sanitizeExternalHref, type PublicConfig } from '@/lib/api';
-import { getLocalizedField, getMessages, type Locale } from '@/lib/i18n';
+import { getLocalizedField, getMessages, resolveBrandName, type Locale } from '@/lib/i18n';
 
 export function Footer({ locale, config }: { locale: Locale; config: PublicConfig }) {
   const t = getMessages(locale);
+  const displayName = resolveBrandName(config.site_name);
   const { contacts, branches, payment_methods } = config;
   const botHref = sanitizeExternalHref(contacts.telegram_bot_url);
   const instagramHref = sanitizeExternalHref(contacts.instagram_url);
@@ -18,7 +19,7 @@ export function Footer({ locale, config }: { locale: Locale; config: PublicConfi
       <div className="footer-main">
         <div className="footer-brand">
           <Link href={`/${locale}`} className="footer-logo">
-            <BrandLogo siteName={config.site_name} compact />
+            <BrandLogo siteName={displayName} compact tone="light" />
           </Link>
           <p>{t.footer.description}</p>
           {botHref ? (
@@ -122,9 +123,9 @@ export function Footer({ locale, config }: { locale: Locale; config: PublicConfi
         </div>
       </div>
 
-      <p className="footer-wordmark" aria-hidden="true">{config.site_name}</p>
+      <p className="footer-wordmark" aria-hidden="true">{displayName}</p>
       <div className="footer-bottom">
-        <p>© {currentYear} {config.site_name}. {t.footer.rights}</p>
+        <p>© {currentYear} {displayName}. {t.footer.rights}</p>
         <p>{t.brandTagline}</p>
       </div>
     </footer>

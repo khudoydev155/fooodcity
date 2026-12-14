@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { BurgerMark } from '@/components/BurgerMark';
 import { MenuCatalogView } from '@/components/MenuCatalogView';
 import { fetchMenuCatalog, fetchPublicConfig } from '@/lib/api';
-import { getMessages, isLocale, type Locale } from '@/lib/i18n';
+import { getMessages, isLocale, resolveBrandName, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
 export const revalidate = 45;
@@ -17,7 +17,7 @@ export async function generateMetadata({
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
   const config = await fetchPublicConfig();
-  const siteName = config.site_name || 'Food City';
+  const siteName = resolveBrandName(config.site_name);
 
   return {
     title: t.meta.menuTitle,
