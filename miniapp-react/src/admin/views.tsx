@@ -48,6 +48,7 @@ import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
 import { Uzbek } from 'flatpickr/dist/l10n/uz.js';
 import { API_BASE, apiGet, apiPost, apiPut, apiDelete, apiUploadMenuImage, getToken } from './api';
+import { ClickLogo, PaymeLogo } from '../customer/PaymentIcons';
 import type {
   AdminCtx, AdminOrder, AdminOrderStatus, AdminMenuItem, AdminCategory,
   AdminUser, AdminCoupon, AdminStats, AdminAnalytics, SaveRef, AdminCourier, PaymentSettings
@@ -162,7 +163,7 @@ function PaymentBadge({ order }: { order: AdminOrder }) {
   }
   return (
     <span style={{ background: color + '22', color, padding: '3px 10px', borderRadius: 50, fontWeight: 700, fontSize: 12, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-      {pStatus === 'paid' ? <CheckCircle2 size={12} aria-hidden="true" /> : pStatus === 'rejected' ? <XCircle size={12} aria-hidden="true" /> : method === 'cash' ? <Banknote size={12} aria-hidden="true" /> : <Clock size={12} aria-hidden="true" />}
+      {method === 'click' ? <ClickLogo size={22} /> : method === 'payme' ? <PaymeLogo size={22} /> : pStatus === 'paid' ? <CheckCircle2 size={12} aria-hidden="true" /> : pStatus === 'rejected' ? <XCircle size={12} aria-hidden="true" /> : <Banknote size={12} aria-hidden="true" />}
       <span>{text}</span>
     </span>
   );
@@ -197,7 +198,7 @@ function PaymentBox({ order, onConfirm }: {
       <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>TO'LOV</div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <div style={{ fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          {method === 'cash' ? <Banknote size={15} aria-hidden="true" /> : <CreditCard size={15} color={method === 'click' ? '#00B159' : '#00CCCC'} aria-hidden="true" />}
+          {method === 'click' ? <ClickLogo size={28} /> : method === 'payme' ? <PaymeLogo size={28} /> : <Banknote size={15} aria-hidden="true" />}
           <span>{methodTitle}</span>
         </div>
         <div style={{ background: ui.color + '22', color: ui.color, padding: '4px 12px', borderRadius: 50, fontWeight: 700, fontSize: 12 }}>
@@ -2638,7 +2639,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Smartphone size={18} color="#00B159" aria-hidden="true" />
+                <ClickLogo size={28} />
                 <strong style={{ fontSize: '1.05rem', color: '#00B159' }}>Click Merchant</strong>
               </div>
               <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: clickIsConfigured ? 'rgba(0,177,89,0.15)' : 'rgba(239,68,68,0.15)', color: clickIsConfigured ? '#00B159' : '#EF4444', border: `1px solid ${clickIsConfigured ? 'rgba(0,177,89,0.3)' : 'rgba(239,68,68,0.3)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -2672,7 +2673,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <CreditCard size={18} color="#00CCCC" aria-hidden="true" />
+                <PaymeLogo size={28} />
                 <strong style={{ fontSize: '1.05rem', color: '#00CCCC' }}>Payme Business</strong>
               </div>
               <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: paymeIsConfigured ? 'rgba(0,204,204,0.15)' : 'rgba(239,68,68,0.15)', color: paymeIsConfigured ? '#00CCCC' : '#EF4444', border: `1px solid ${paymeIsConfigured ? 'rgba(0,204,204,0.3)' : 'rgba(239,68,68,0.3)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>

@@ -9,6 +9,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Skeleton } from './ui/skeleton';
+import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import type { PublicConfig, WebSessionUser } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import { INITIAL_PHONE_AUTH_STATE, phoneAuthReducer } from '@/lib/checkoutMachine';
@@ -204,9 +205,10 @@ export function OrdersHistoryView({
                         {formatPrice(order.total, locale)}
                       </p>
                       {order.payment_method ? (
-                        <p className="text-[11px] font-bold uppercase text-[var(--text2)]">
-                          {order.payment_method}
-                        </p>
+                        <div className="mt-1 inline-flex items-center justify-end gap-1.5 text-[11px] font-bold uppercase text-[var(--text2)]">
+                          {order.payment_method === 'click' ? <ClickLogo size={22} /> : order.payment_method === 'payme' ? <PaymeLogo size={22} /> : <CashLogo size={22} label={ct.paymentMethods.cash} />}
+                          <span>{order.payment_method === 'cash' ? ct.paymentMethods.cash : order.payment_method}</span>
+                        </div>
                       ) : null}
                     </div>
                     <Link

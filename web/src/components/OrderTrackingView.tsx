@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
-  CreditCard,
   Loader2,
   MapPin,
   PackageCheck,
@@ -24,6 +23,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Skeleton } from './ui/skeleton';
+import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import { sanitizeExternalHref, type WebOrderStatusData } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import { formatPrice, getLocalizedField, type Locale } from '@/lib/i18n';
@@ -448,9 +448,10 @@ export function OrderTrackingView({
               <p className="text-[11px] font-bold uppercase text-[var(--text2)]">
                 {ct.tracking.paymentMethodLabel}
               </p>
-              <p className="mt-1 text-sm font-black uppercase text-[var(--text)]">
-                {order.payment_method}
-              </p>
+              <div className="mt-1 inline-flex items-center gap-2 text-sm font-black uppercase text-[var(--text)]">
+                {order.payment_method === 'click' ? <ClickLogo size={24} /> : order.payment_method === 'payme' ? <PaymeLogo size={24} /> : <CashLogo size={24} label={ct.paymentMethods.cash} />}
+                <span>{order.payment_method === 'cash' ? ct.paymentMethods.cash : order.payment_method}</span>
+              </div>
             </div>
 
             <div className="rounded-2xl bg-[var(--bg-soft)] p-3.5">
@@ -476,8 +477,12 @@ export function OrderTrackingView({
               <Button variant="brand" disabled={paying} onClick={handlePayNow}>
                 {paying ? (
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : order.payment_method === 'click' ? (
+                  <ClickLogo size={24} />
+                ) : order.payment_method === 'payme' ? (
+                  <PaymeLogo size={24} />
                 ) : (
-                  <CreditCard className="h-4 w-4" aria-hidden="true" />
+                  <CashLogo size={24} label={ct.paymentMethods.cash} />
                 )}
                 <span>{ct.tracking.payNowBtn}</span>
               </Button>

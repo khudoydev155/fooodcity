@@ -1999,6 +1999,7 @@ export default function App() {
                 <div className="payment-status-box paid">
                   <div style={{ color: '#16794B', fontWeight: 800, fontSize: 16, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <CheckCircle2 size={18} aria-hidden="true" />
+                    {trackingPayment.method === 'click' ? <ClickLogo size={24} /> : <PaymeLogo size={24} />}
                     <span>{t('paidLabel', lang)} {trackingPayment.method === 'click' ? '(Click)' : trackingPayment.method === 'payme' ? '(Payme)' : ''}</span>
                   </div>
                   <div style={{ color: 'var(--text2)', fontSize: 12, marginTop: 4 }}>
@@ -2009,6 +2010,7 @@ export default function App() {
                 <div className={`payment-status-box ${trackingPayment.status}`}>
                   <div style={{ color: '#D9262C', fontWeight: 800, fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <AlertTriangle size={18} aria-hidden="true" />
+                    {trackingPayment.method === 'click' ? <ClickLogo size={24} /> : <PaymeLogo size={24} />}
                     <span>{trackingPayment.status === 'rejected' ? t('paymentRejectedTitle', lang) : t('paymentCancelledTitle', lang)}</span>
                   </div>
                   <div style={{ color: 'var(--text2)', fontSize: 12, marginTop: 6 }}>
@@ -2017,7 +2019,8 @@ export default function App() {
                 </div>
               ) : (
                 <div className="payment-status-box pending">
-                  <div style={{ color: '#FFB800', fontWeight: 800, fontSize: 15, marginBottom: 6 }}>
+                  <div style={{ color: '#FFB800', fontWeight: 800, fontSize: 15, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {trackingPayment.method === 'click' ? <ClickLogo size={24} /> : <PaymeLogo size={24} />}
                     <span className="payment-pulse"></span>
                     {t('paymentPendingTitle', lang).replace('{provider}', trackingPayment.method === 'click' ? 'Click' : 'Payme')}
                   </div>
