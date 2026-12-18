@@ -7,6 +7,30 @@ import {
   noStoreHeaders,
 } from '@/lib/bff';
 
+export async function GET(req: Request) {
+  const token = await getSessionCookieToken();
+  if (!token) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: noStoreHeaders() });
+  }
+
+  const incomingUrl = new URL(req.url);
+  const limitRaw = incomingUrl.searchParams.get('limit');
+  const limit = limitRaw ? `?limit=${encodeURIComponent(limitRaw)}` : '';
+
+  const upstream = await forwardBackendJson(req, `/api/web/user/orders${limit}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const res = NextResponse.json(upstream.data, { status: upstream.status, headers: noStoreHeaders() });
+  if (upstream.status === 401) {
+    clearSessionCookie(res, req);
+  }
+  return res;
+}
+
 export async function POST(req: Request) {
   const originErr = assertSameOrigin(req);
   if (originErr) return originErr;

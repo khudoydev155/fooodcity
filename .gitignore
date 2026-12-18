@@ -31,3 +31,24 @@ web/.next/
 k8s/*secret*.yaml
 k8s/*secret*.yml
 k8s/secrets/
+
+# Local DB dumps, PII exports & private keys
+supabase_data.sql
+*_data.sql
+*dump*.sql
+backup*.sql
+*.dump
+*.bak
+*.pem
+*.key
+.env.local
+.env.*.local
+
+# Test results, screenshots, coverage & logs
+.taste-skill/
+.impeccable/
+.pytest_cache/
+coverage/
+test-results/
+playwright-report/
+*.log

@@ -24,6 +24,7 @@ export interface I18nMessages {
     home: string;
     menu: string;
     cart: string;
+    orders: string;
     promos: string;
     branches: string;
     about: string;
@@ -181,6 +182,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       home: 'Bosh sahifa',
       menu: 'Menyu',
       cart: 'Savatcha',
+      orders: 'Buyurtmalar',
       promos: 'Aksiyalar',
       branches: 'Filiallar',
       about: 'Biz haqimizda',
@@ -355,6 +357,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       home: 'Главная',
       menu: 'Меню',
       cart: 'Корзина',
+      orders: 'Заказы',
       promos: 'Акции',
       branches: 'Филиалы',
       about: 'О нас',
@@ -529,6 +532,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       home: 'Home',
       menu: 'Menu',
       cart: 'Cart',
+      orders: 'Orders',
       promos: 'Offers',
       branches: 'Branches',
       about: 'About',

@@ -427,7 +427,7 @@ body,
 /* FLOATING CART BAR */
 .cart-bar {
   position: fixed;
-  bottom: 85px;
+  bottom: calc(82px + var(--app-safe-area-bottom));
   left: 16px;
   right: 16px;
   background: var(--gradient);
@@ -728,6 +728,28 @@ body,
   background: #FFB800;
 }
 
+.payment-option:disabled,
+.payment-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+  transform: none !important;
+}
+
+.payment-restricted-alert {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 184, 0, 0.12);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: #ffd56b;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .payment-cta-button {
   display: flex;
   align-items: center;
@@ -777,6 +799,12 @@ body,
 .payment-status-box.paid {
   background: rgba(0, 200, 83, 0.12);
   border: 1px solid rgba(0, 200, 83, 0.5);
+}
+
+.payment-status-box.rejected,
+.payment-status-box.cancelled {
+  background: rgba(217, 38, 44, 0.1);
+  border: 1px solid rgba(217, 38, 44, 0.4);
 }
 
 .payment-pulse {

@@ -4,6 +4,7 @@ import hmac
 import json
 import logging
 import time
+from typing import Any
 from urllib.parse import parse_qsl
 import jwt
 from aiohttp import web
@@ -15,6 +16,15 @@ TOKEN_LIFETIME = 86400  # 24 soat
 INIT_DATA_MAX_AGE = 86400  # 24 soat
 WEB_CUSTOMER_TOKEN_TYP = "web_customer"
 MIN_WEB_JWT_SECRET_LENGTH = 32
+BOT_APP_KEY: web.AppKey[Any] = web.AppKey("bot", object)
+
+
+def get_app_bot(app: web.Application | None) -> Any:
+    if app is None:
+        return None
+    if BOT_APP_KEY in app:
+        return app[BOT_APP_KEY]
+    return app.get("bot")
 
 
 def is_web_jwt_secret_valid(secret: str | None = None) -> bool:
@@ -24,6 +34,18 @@ def is_web_jwt_secret_valid(secret: str | None = None) -> bool:
     return len(clean.encode("utf-8")) >= MIN_WEB_JWT_SECRET_LENGTH
 
 
+def _is_strong_admin_pin() -> bool:
+    pin = (config.ADMIN_PIN or "").strip()
+    return bool(pin and pin not in ("111111", "123456", "000000") and len(pin) >= 6)
+
+
+def admin_pin_fingerprint() -> str:
+    pin = (config.ADMIN_PIN or "").strip()
+    if not pin or not config.BOT_TOKEN:
+        return ""
+    return hmac.new(config.BOT_TOKEN.encode(), f"pin:{pin}".encode(), hashlib.sha256).hexdigest()[:16]
+
+
 def generate_admin_token(user_id: int, role: str) -> str:
     """Adminga HMAC yordamida vaqtinchalik xavfsiz token generatsiya qiladi."""
     payload = {
@@ -31,6 +53,8 @@ def generate_admin_token(user_id: int, role: str) -> str:
         "role": role,
         "exp": int(time.time()) + TOKEN_LIFETIME,
     }
+    if int(user_id) == 0:
+        payload["pin_fp"] = admin_pin_fingerprint()
     payload_bytes = json.dumps(payload).encode()
     payload_b64 = base64.urlsafe_b64encode(payload_bytes).decode().rstrip("=")
 
@@ -70,6 +94,11 @@ def verify_admin_token_logic(token: str) -> dict | None:
             return None
         if payload.get("exp", 0) < time.time():
             return None
+        if int(payload.get("id", -1)) == 0:
+            expected_fp = admin_pin_fingerprint()
+            token_fp = str(payload.get("pin_fp") or "")
+            if not _is_strong_admin_pin() or not expected_fp or not hmac.compare_digest(token_fp, expected_fp):
+                return None
         return payload
     except Exception as e:
         logger.error(f"Token decode xatoligi: {e}")
@@ -187,8 +216,7 @@ async def security_middleware(request: web.Request, handler):
                     live_role = await get_cached_role(uid)
                     if not live_role or live_role != payload.get("role"):
                         payload = None
-            if payload:
-                request["admin_payload"] = payload
+        request["admin_payload"] = payload
 
     web_token = extract_web_token(request)
     if web_token:

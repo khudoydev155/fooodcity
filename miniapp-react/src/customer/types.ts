@@ -80,6 +80,7 @@ export interface UserOrder {
   created_at: string;
   total: number;
   items: OrderItem[];
+  payment_method?: 'cash' | 'click' | 'payme';
 }
 
 export interface Profile {

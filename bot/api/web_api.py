@@ -30,12 +30,13 @@ from bot.api.router import (
     _read_json_dict,
     routes,
 )
-from bot.api.security import generate_web_customer_token, is_web_jwt_secret_valid
-from bot.config import config, get_public_site_facts
-from bot.database import db
+from bot.api.security import generate_web_customer_token, get_app_bot, is_web_jwt_secret_valid
+from bot.config import config, get_public_branches, get_public_site_facts
+from bot.database import db, is_user_cash_restricted
 from bot.services.order_pricing import calculate_order_quote
 from bot.services.otp_service import TurnstileVerifier, get_otp_provider, normalize_uz_phone
 from bot.services.payment_service import PaymentService
+from bot.utils.geo import validate_delivery_location_and_min_order
 from bot.utils.rate_limiter import _client_ip
 
 logger = logging.getLogger(__name__)
@@ -242,6 +243,7 @@ async def web_auth_status_api(request: web.Request):
 
     token = generate_web_customer_token(outcome.user_id, outcome.phone)
     user_row = await db.get_user(outcome.user_id)
+    cash_restricted, cash_cancelled_count, cash_blocked_until, cash_restricted_reason = is_user_cash_restricted(user_row)
     return web.json_response(
         {
             "status": "verified",
@@ -251,6 +253,10 @@ async def web_auth_status_api(request: web.Request):
                 "full_name": outcome.full_name or (user_row.get("full_name") if user_row else "Mijoz"),
                 "phone": outcome.phone,
                 "loyalty_points": int((user_row or {}).get("loyalty_points") or 0),
+                "cash_restricted": cash_restricted,
+                "cash_cancelled_count": cash_cancelled_count,
+                "cash_blocked_until": cash_blocked_until,
+                "cash_restricted_reason": cash_restricted_reason,
             },
         },
         headers=_no_index_headers(),
@@ -264,6 +270,8 @@ async def web_user_profile_api(request: web.Request):
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
         user_row = await db.get_user(user_id)
+        if user_row and user_row.get("is_blocked"):
+            return web.json_response({"error": "Sizning akkauntingiz bloklangan."}, status=403)
         if not user_row:
             return web.json_response({
                 "id": user_id,
@@ -273,7 +281,12 @@ async def web_user_profile_api(request: web.Request):
                 "loyalty_points": 0,
                 "total_orders": 0,
                 "total_spent": 0,
+                "cash_restricted": False,
+                "cash_cancelled_count": 0,
+                "cash_blocked_until": None,
+                "cash_restricted_reason": None,
             })
+        cash_restricted, cash_cancelled_count, cash_blocked_until, cash_restricted_reason = is_user_cash_restricted(user_row)
         return web.json_response({
             "id": user_id,
             "full_name": user_row.get("full_name") or "Mijoz",
@@ -282,6 +295,10 @@ async def web_user_profile_api(request: web.Request):
             "loyalty_points": int(user_row.get("loyalty_points") or 0),
             "total_orders": int(user_row.get("total_orders") or 0),
             "total_spent": int(user_row.get("total_spent") or 0),
+            "cash_restricted": cash_restricted,
+            "cash_cancelled_count": cash_cancelled_count,
+            "cash_blocked_until": cash_blocked_until,
+            "cash_restricted_reason": cash_restricted_reason,
         })
     except Exception:
         logger.exception("Web user profile lookup failed for user %s", user_id)
@@ -294,7 +311,11 @@ async def web_user_orders_api(request: web.Request):
     if not user_id:
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        orders = await db.get_user_orders(user_id, limit=20)
+        limit = max(1, min(50, int(request.query.get("limit", 20) or 20)))
+    except (TypeError, ValueError):
+        limit = 20
+    try:
+        orders = await db.get_user_orders(user_id, limit=limit)
         return web.json_response(orders, headers=_no_index_headers())
     except Exception:
         logger.exception("Web user orders lookup failed for user %s", user_id)
@@ -308,16 +329,29 @@ async def web_quote_api(request: web.Request):
         return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
 
     user_id = get_verified_web_user_id(request)
+    raw_coupon = str(data.get("coupon_code") or "").strip()
+    coupon_gated = bool(raw_coupon and user_id is None)
     quote, err = await calculate_order_quote(
         raw_items=data.get("items", []),
         fulfillment_mode=str(data.get("fulfillment_mode") or "delivery"),
-        coupon_code=data.get("coupon_code"),
+        coupon_code=None if coupon_gated else raw_coupon,
         use_points=bool(data.get("use_points", False)),
         requested_points=data.get("requested_points"),
         user_id=user_id,
     )
     if err or not quote:
         return web.json_response({"error": err or "Hisob-kitob xatosi"}, status=400)
+
+    cash_restricted = False
+    cash_cancelled_count = 0
+    cash_blocked_until = None
+    cash_restricted_reason = None
+    if user_id:
+        user_row = await db.get_user(user_id)
+        cash_restricted, cash_cancelled_count, cash_blocked_until, cash_restricted_reason = is_user_cash_restricted(user_row)
+
+    coupon_valid = False if coupon_gated else quote.coupon_valid
+    coupon_error = "Promokodni qo'llash uchun telefonni tasdiqlang" if coupon_gated else quote.coupon_error
 
     return web.json_response({
         "items": quote.items,
@@ -326,14 +360,18 @@ async def web_quote_api(request: web.Request):
         "fulfillment_mode": quote.fulfillment_mode,
         "coupon_code": quote.coupon_code,
         "coupon_discount": quote.coupon_discount,
-        "coupon_valid": quote.coupon_valid,
-        "coupon_error": quote.coupon_error,
+        "coupon_valid": coupon_valid,
+        "coupon_error": coupon_error,
         "points_available": quote.points_available,
         "points_max_redeemable": quote.points_max_redeemable,
         "points_used": quote.points_to_deduct,
         "points_used_uzs": quote.points_used_uzs,
         "points_earned": quote.points_earned,
         "total": quote.total,
+        "cash_restricted": cash_restricted,
+        "cash_cancelled_count": cash_cancelled_count,
+        "cash_blocked_until": cash_blocked_until,
+        "cash_restricted_reason": cash_restricted_reason,
     })
 
 
@@ -410,11 +448,28 @@ async def create_web_order_api(request: web.Request):
                 delivery_address = str(payload.get("delivery_address") or "").strip()
                 if len(delivery_address) < 6:
                     return web.json_response({"error": "Yetkazib berish manzilini kiriting"}, status=400)
-                location_payload = payload.get("location") if isinstance(payload.get("location"), dict) else {}
+                location_payload, zone_err = validate_delivery_location_and_min_order(
+                    get_public_branches(config),
+                    payload.get("location"),
+                    int(quote.subtotal),
+                    default_radius_km=float(config.DELIVERY_MAX_RADIUS_KM or 15.0),
+                )
+                if zone_err:
+                    return web.json_response({"error": zone_err}, status=400)
 
             p_method = str(payload.get("payment_method") or "cash").lower().strip()
             if p_method not in ("cash", "click", "payme"):
                 return web.json_response({"error": "Noto'g'ri to'lov usuli"}, status=400)
+            if p_method == "cash":
+                cash_restricted, _, _, _ = is_user_cash_restricted(user_data)
+                if cash_restricted:
+                    return web.json_response(
+                        {
+                            "error": "Avvalgi naqd buyurtmani bekor qilganingiz sababli naqd to'lov cheklangan. Iltimos, Click yoki Payme orqali to'lang.",
+                            "code": "CASH_PAYMENT_RESTRICTED",
+                        },
+                        status=403,
+                    )
             if p_method in ("click", "payme"):
                 cp_settings = await db.get_click_and_payme_settings()
                 method_error = PaymentService.validate_method_enabled(p_method, cp_settings)
@@ -448,9 +503,13 @@ async def create_web_order_api(request: web.Request):
             )
             if not order or "_error" in order:
                 err_msg = (order or {}).get("_error") if isinstance(order, dict) else None
+                err_code = (order or {}).get("_code") if isinstance(order, dict) else None
+                resp_body = {"error": err_msg or "Buyurtmani yaratib bo'lmadi"}
+                if err_code:
+                    resp_body["code"] = err_code
                 return web.json_response(
-                    {"error": err_msg or "Buyurtmani yaratib bo'lmadi"},
-                    status=400,
+                    resp_body,
+                    status=403 if err_code in ("CASH_PAYMENT_RESTRICTED", "USER_BLOCKED") else 400,
                 )
 
             tracking_token = str(order.get("tracking_token") or "")
@@ -460,12 +519,12 @@ async def create_web_order_api(request: web.Request):
                     tracking_token = str(saved_order["tracking_token"])
                     order["tracking_token"] = tracking_token
 
-            bot = request.app.get("bot")
+            bot = get_app_bot(request.app)
             if bot and config.ADMIN_CHAT_ID:
                 asyncio.create_task(_notify_new_order_admin(bot, order["id"]))
 
             payment_url = ""
-            if p_method in ("click", "payme"):
+            if p_method in ("click", "payme") and int(float(order.get("total") or 0)) > 0:
                 try:
                     order_total = int(float(order.get("total") or 0))
                     return_url = _build_safe_web_return_url(order["id"], tracking_token, lang)
@@ -575,12 +634,27 @@ async def web_order_payment_link_api(request: web.Request):
             headers=_no_index_headers(),
         )
 
+    order_method = str(order.get("payment_method") or "cash").lower().strip()
+    if provider != order_method:
+        return web.json_response(
+            {"error": f"Bu buyurtma uchun faqat tanlangan to'lov usuli ({order_method}) ishlatiladi"},
+            status=400,
+            headers=_no_index_headers(),
+        )
+
+    total = int(float(order.get("total") or 0))
+    if total <= 0:
+        return web.json_response(
+            {"error": "Buyurtma summasi 0 so'm — onlayn to'lov talab etilmaydi"},
+            status=400,
+            headers=_no_index_headers(),
+        )
+
     lang = str(request.query.get("lang") or order.get("language") or "uz").lower().strip()
     if lang not in ("uz", "ru", "en"):
         lang = "uz"
     tracking_token = str(order.get("tracking_token") or "")
     return_url = _build_safe_web_return_url(order["id"], tracking_token, lang)
-    total = int(float(order.get("total") or 0))
     payment_url = await PaymentService.generate_payment_url(
         order["id"],
         provider,
@@ -619,15 +693,17 @@ async def web_order_cancel_api(request: web.Request):
         return web.json_response({"error": "Buyurtma egasi topilmadi"}, status=400, headers=_no_index_headers())
 
     try:
-        result = await db._query(
-            "SELECT cancel_customer_order(%s, %s) AS result",
-            (order_id, int(owner_user_id)),
-        )
-        outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+        outcome = await db.cancel_customer_order(order_id, int(owner_user_id))
         if outcome.get("success"):
             return web.json_response(outcome, headers=_no_index_headers())
         if outcome.get("error") == "not_found":
             return web.json_response({"error": "Buyurtma topilmadi"}, status=404, headers=_no_index_headers())
+        if outcome.get("error") == "paid_online_not_self_cancellable":
+            return web.json_response(
+                {"error": "To'langan onlayn buyurtmani bekor qilish uchun operator bilan bog'laning."},
+                status=409,
+                headers=_no_index_headers(),
+            )
         if outcome.get("error") == "not_cancellable":
             return web.json_response(
                 {"error": "Faqat yangi buyurtmani bekor qilish mumkin."},
@@ -662,7 +738,11 @@ async def web_order_rate_api(request: web.Request):
         return web.json_response({"error": "Rating must be 1-5"}, status=400, headers=_no_index_headers())
 
     owner_user_id = int(order.get("user_id") or 0)
-    ok = await db.update_order_rating(str(order["id"]), owner_user_id, rating)
+    ok, reason = await db.update_order_rating_detailed(str(order["id"]), owner_user_id, rating)
     if ok:
         return web.json_response({"success": True, "rating": rating}, headers=_no_index_headers())
+    if reason == "already_rated":
+        return web.json_response({"error": "Bu buyurtma allaqachon baholangan"}, status=409, headers=_no_index_headers())
+    if reason == "not_delivered":
+        return web.json_response({"error": "Faqat yetkazilgan buyurtmani baholash mumkin"}, status=409, headers=_no_index_headers())
     return web.json_response({"error": "Order not found"}, status=404, headers=_no_index_headers())

@@ -5,6 +5,7 @@ import logging
 import time
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
 from typing import Optional, Tuple
 from urllib.parse import quote
 
@@ -18,14 +19,47 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _parse_uzs_decimal(raw_val) -> Optional[int]:
+    """Strict integer UZS amount parser without float truncation."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    try:
+        raw_str = str(raw_val).strip()
+        if not raw_str:
+            return None
+        dec = Decimal(raw_str)
+        if not dec.is_finite() or dec <= 0 or dec != dec.to_integral_value():
+            return None
+        return int(dec)
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _row_ms(row: dict, ms_field: str, iso_field: str, fallback: int = 0) -> int:
+    ms_val = row.get(ms_field)
+    if ms_val is not None:
+        try:
+            return int(ms_val)
+        except (TypeError, ValueError):
+            pass
+    iso_val = row.get(iso_field)
+    if iso_val:
+        try:
+            return int(datetime.fromisoformat(str(iso_val).replace("Z", "+00:00")).timestamp() * 1000)
+        except Exception:
+            pass
+    return fallback
+
+
 # ─── PAYME ERROR CODES ───────────────────────────────────────────────────────
 class PaymeError:
     INVALID_AMOUNT = -31001
     TRANSACTION_NOT_FOUND = -31003
+    COULD_NOT_CANCEL = -31007
     UNABLE_TO_PERFORM = -31008
     ORDER_NOT_FOUND = -31050
-    ALREADY_DONE = -31060
     PENDING = -31051
+    ALREADY_DONE = -31060
     AUTH_ERROR = -32504
     METHOD_NOT_FOUND = -32601
     INVALID_PARAMS = -32602
@@ -46,7 +80,7 @@ class ClickError:
 
 
 class PaymentService:
-    """Click va Payme to'lov tizimlari uchun fail-closed biznes-mantiq va xavfsizlik servisi."""
+    """Click va Payme to'lov tizimlari uchun fail-closed, atomar biznes-mantiq va xavfsizlik servisi."""
 
     @staticmethod
     def get_provider_availability(settings: dict) -> dict[str, bool]:
@@ -84,6 +118,10 @@ class PaymentService:
         include_payme_callback: bool = False,
         lang: str = "uz",
     ) -> str:
+        clean_total = int(total_sum or 0)
+        if clean_total <= 0:
+            return ""
+
         settings = await db.get_click_and_payme_settings()
         provider = provider.lower().strip()
 
@@ -100,7 +138,7 @@ class PaymentService:
                 f"https://my.click.uz/services/pay"
                 f"?service_id={quote(str(service_id), safe='')}"
                 f"&merchant_id={quote(str(merchant_id), safe='')}"
-                f"&amount={int(total_sum)}"
+                f"&amount={clean_total}"
                 f"&transaction_param={tx_param}"
                 f"&return_url={ret_url}"
             )
@@ -112,7 +150,7 @@ class PaymentService:
                 logger.warning("Payme merchant sozlamasi (payme_merchant_id) kiritilmagan")
                 return ""
 
-            amount_tiyin = int(total_sum) * 100
+            amount_tiyin = clean_total * 100
             raw_param = f"m={merchant_id};ac.order_id={order_id};a={amount_tiyin}"
             if include_payme_callback and return_url:
                 clean_lang = lang if lang in ("uz", "ru", "en") else "uz"
@@ -153,10 +191,11 @@ class PaymentService:
 
     @classmethod
     async def process_click_prepare(cls, data: dict) -> dict:
-        click_trans_id = str(data.get("click_trans_id", ""))
-        merchant_trans_id = str(data.get("merchant_trans_id", ""))
+        click_trans_id = str(data.get("click_trans_id", "")).strip()
+        merchant_trans_id = str(data.get("merchant_trans_id", "")).strip()
         amount_raw = data.get("amount")
         action = data.get("action")
+        error = data.get("error")
 
         settings = await db.get_click_and_payme_settings()
         secret_key = settings.get("click_secret_key", "")
@@ -164,7 +203,7 @@ class PaymentService:
 
         # 1. Fail-closed imzo va service_id tekshiruvi
         if not secret_key or not cls._verify_click_signature(data, secret_key, is_complete=False):
-            logger.warning(f"Click Prepare: Imzo mos kelmadi yoki kalit sozlanmagan (order: {merchant_trans_id})")
+            logger.warning("Click Prepare: Imzo mos kelmadi yoki kalit sozlanmagan (order=%s)", merchant_trans_id)
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -172,8 +211,8 @@ class PaymentService:
                 "error_note": "SIGN CHECK FAILED",
             }
 
-        if expected_service_id and str(data.get("service_id", "")) != str(expected_service_id):
-            logger.warning(f"Click Prepare: service_id mos kelmadi ({data.get('service_id')})")
+        if not expected_service_id or str(data.get("service_id", "")) != str(expected_service_id):
+            logger.warning("Click Prepare: service_id mos kelmadi (%s)", data.get("service_id"))
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -190,47 +229,20 @@ class PaymentService:
                 "error_note": "Action not found",
             }
 
-        # 3. Buyurtmani topish
-        order = await db.get_order_by_id(merchant_trans_id)
-        if not order:
-            logger.warning(f"Click Prepare: Buyurtma topilmadi ({merchant_trans_id})")
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.ORDER_NOT_FOUND,
-                "error_note": "Order not found",
-            }
-
-        # 4. Buyurtma holatini tekshirish
-        if order.get("status") == "cancelled":
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.TRANSACTION_CANCELLED,
-                "error_note": "Order is cancelled",
-            }
-
-        if order.get("payment_status") == "paid":
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.ALREADY_PAID,
-                "error_note": "Already paid",
-            }
-
-        # 5. Summani tekshirish
         try:
-            req_amount_float = float(amount_raw)
-            if not req_amount_float.is_integer():
-                req_amount = -1
-            else:
-                req_amount = int(req_amount_float)
-        except (ValueError, TypeError):
-            req_amount = -1
+            if int(error or 0) < 0:
+                return {
+                    "click_trans_id": click_trans_id,
+                    "merchant_trans_id": merchant_trans_id,
+                    "error": ClickError.TRANSACTION_CANCELLED,
+                    "error_note": "Transaction cancelled",
+                }
+        except (TypeError, ValueError):
+            pass
 
-        order_total = int(float(order.get("total", 0)))
-        if req_amount <= 0 or req_amount != order_total:
-            logger.warning(f"Click Prepare: Summa mos kelmadi ({req_amount} != {order_total})")
+        # 3. Summani qat'iy Decimal butun UZS sifatida tekshirish
+        req_amount = _parse_uzs_decimal(amount_raw)
+        if req_amount is None:
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -238,49 +250,71 @@ class PaymentService:
                 "error_note": "Incorrect parameter amount",
             }
 
-        # 6. Tranzaksiyani yaratish yoki qaytarish
-        existing_tx = await db.get_payment_transaction("click", click_trans_id)
-        if existing_tx:
-            if existing_tx.get("order_id") != order["id"]:
-                return {
-                    "click_trans_id": click_trans_id,
-                    "merchant_trans_id": merchant_trans_id,
-                    "error": ClickError.REQUEST_ERROR,
-                    "error_note": "Transaction mismatch",
-                }
-            merchant_prepare_id = existing_tx.get("merchant_prepare_id") or str(existing_tx["id"])
-        else:
-            merchant_prepare_id = uuid.uuid4().hex[:16]
-            created = await db.create_payment_transaction({
-                "order_id": order["id"],
-                "provider": "click",
-                "transaction_id": click_trans_id,
-                "merchant_prepare_id": merchant_prepare_id,
-                "amount": order_total,
-                "status": "prepared",
-                "raw_payload": data,
-            })
-            if not created:
-                return {
-                    "click_trans_id": click_trans_id,
-                    "merchant_trans_id": merchant_trans_id,
-                    "error": ClickError.UPDATE_FAILED,
-                    "error_note": "Could not store transaction",
-                }
+        # 4. Buyurtmani topib, DB darajasida FOR UPDATE bilan atomar prepare qilish
+        order = await db.get_order_by_id(merchant_trans_id)
+        if not order:
+            logger.warning("Click Prepare: Buyurtma topilmadi (%s)", merchant_trans_id)
+            return {
+                "click_trans_id": click_trans_id,
+                "merchant_trans_id": merchant_trans_id,
+                "error": ClickError.ORDER_NOT_FOUND,
+                "error_note": "Order not found",
+            }
+
+        # Raqamli merchant_prepare_id (Click qat'iy integer/raqamli formatni kutishi mumkin)
+        numeric_prepare_id = str(int.from_bytes(uuid.uuid4().bytes[:6], "big") % 900_000_000_000 + 100_000_000_000)
+
+        try:
+            outcome = await db.prepare_click_transaction_atomic(
+                order["id"],
+                click_trans_id,
+                req_amount,
+                numeric_prepare_id,
+                data,
+            )
+        except Exception as exc:
+            logger.exception("Click Prepare DB error for order %s: %s", order["id"], exc)
+            return {
+                "click_trans_id": click_trans_id,
+                "merchant_trans_id": merchant_trans_id,
+                "error": ClickError.UPDATE_FAILED,
+                "error_note": "Could not store transaction",
+            }
+
+        if not outcome or not outcome.get("success"):
+            code = (outcome or {}).get("code", "")
+            if code == "ORDER_NOT_FOUND":
+                err, note = ClickError.ORDER_NOT_FOUND, "Order not found"
+            elif code in ("ORDER_CANCELLED", "TX_CANCELLED"):
+                err, note = ClickError.TRANSACTION_CANCELLED, "Order or transaction is cancelled"
+            elif code == "ALREADY_PAID":
+                err, note = ClickError.ALREADY_PAID, "Already paid"
+            elif code == "INCORRECT_AMOUNT":
+                err, note = ClickError.INCORRECT_AMOUNT, "Incorrect parameter amount"
+            elif code in ("PROVIDER_MISMATCH", "OTHER_PROVIDER_ACTIVE", "TX_MISMATCH"):
+                err, note = ClickError.REQUEST_ERROR, "Invalid payment provider or conflicting transaction"
+            else:
+                err, note = ClickError.UPDATE_FAILED, "Could not prepare transaction"
+            return {
+                "click_trans_id": click_trans_id,
+                "merchant_trans_id": merchant_trans_id,
+                "error": err,
+                "error_note": note,
+            }
 
         return {
             "click_trans_id": click_trans_id,
             "merchant_trans_id": merchant_trans_id,
-            "merchant_prepare_id": merchant_prepare_id,
+            "merchant_prepare_id": outcome["merchant_prepare_id"],
             "error": ClickError.SUCCESS,
             "error_note": "Success",
         }
 
     @classmethod
     async def process_click_complete(cls, data: dict) -> Tuple[dict, Optional[dict]]:
-        click_trans_id = str(data.get("click_trans_id", ""))
-        merchant_trans_id = str(data.get("merchant_trans_id", ""))
-        merchant_prepare_id = str(data.get("merchant_prepare_id", ""))
+        click_trans_id = str(data.get("click_trans_id", "")).strip()
+        merchant_trans_id = str(data.get("merchant_trans_id", "")).strip()
+        merchant_prepare_id = str(data.get("merchant_prepare_id", "")).strip()
         error = data.get("error")
 
         settings = await db.get_click_and_payme_settings()
@@ -289,7 +323,7 @@ class PaymentService:
 
         # 1. Fail-closed imzo va service_id tekshiruvi
         if not secret_key or not cls._verify_click_signature(data, secret_key, is_complete=True):
-            logger.warning(f"Click Complete: Imzo xato yoki kalit sozlanmagan ({merchant_trans_id})")
+            logger.warning("Click Complete: Imzo xato yoki kalit sozlanmagan (%s)", merchant_trans_id)
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -297,7 +331,7 @@ class PaymentService:
                 "error_note": "SIGN CHECK FAILED",
             }, None
 
-        if expected_service_id and str(data.get("service_id", "")) != str(expected_service_id):
+        if not expected_service_id or str(data.get("service_id", "")) != str(expected_service_id):
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -313,7 +347,19 @@ class PaymentService:
                 "error_note": "Action not found",
             }, None
 
-        # 2. Tranzaksiyani topish va prepare parametrlari bilan solishtirish
+        # 2. Summani tekshirish
+        req_amount: Optional[int] = None
+        if data.get("amount") is not None:
+            req_amount = _parse_uzs_decimal(data.get("amount"))
+            if req_amount is None:
+                return {
+                    "click_trans_id": click_trans_id,
+                    "merchant_trans_id": merchant_trans_id,
+                    "error": ClickError.INCORRECT_AMOUNT,
+                    "error_note": "Incorrect parameter amount",
+                }, None
+
+        # 3. Tranzaksiyani tekshirish (order ID va prepare_id mosligi)
         tx = await db.get_payment_transaction("click", click_trans_id)
         if not tx:
             return {
@@ -340,35 +386,29 @@ class PaymentService:
                 "error_note": "Invalid merchant_prepare_id",
             }, None
 
-        if data.get("amount") is not None:
-            try:
-                if int(float(data.get("amount"))) != int(tx.get("amount", 0)):
-                    return {
-                        "click_trans_id": click_trans_id,
-                        "merchant_trans_id": merchant_trans_id,
-                        "error": ClickError.INCORRECT_AMOUNT,
-                        "error_note": "Incorrect parameter amount",
-                    }, None
-            except (ValueError, TypeError):
-                return {
-                    "click_trans_id": click_trans_id,
-                    "merchant_trans_id": merchant_trans_id,
-                    "error": ClickError.INCORRECT_AMOUNT,
-                    "error_note": "Incorrect parameter amount",
-                }, None
+        if req_amount is not None and req_amount != int(tx.get("amount", 0)):
+            return {
+                "click_trans_id": click_trans_id,
+                "merchant_trans_id": merchant_trans_id,
+                "error": ClickError.INCORRECT_AMOUNT,
+                "error_note": "Incorrect parameter amount",
+            }, None
 
-        # 3. Click tomonda bekor qilingan bo'lsa
+        # 4. Click tomonda bekor qilingan bo'lsa -> atomar bekor
         try:
             err_code = int(error or 0)
         except (ValueError, TypeError):
             err_code = 0
 
         if err_code < 0:
-            await db.update_payment_transaction("click", click_trans_id, {
-                "status": "cancelled",
-                "cancel_reason": err_code,
-                "cancel_time": _utc_now_iso(),
-            })
+            cancel_res = await db.cancel_click_transaction_atomic(click_trans_id, err_code, data)
+            if cancel_res.get("code") == "ALREADY_PAID":
+                return {
+                    "click_trans_id": click_trans_id,
+                    "merchant_trans_id": merchant_trans_id,
+                    "error": ClickError.ALREADY_PAID,
+                    "error_note": "Already paid",
+                }, None
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -376,60 +416,51 @@ class PaymentService:
                 "error_note": "Transaction cancelled",
             }, None
 
-        if tx.get("status") == "cancelled":
+        # 5. Bitta DB tranzaksiya ichida FOR UPDATE bilan yakuniy tasdiq
+        outcome = await db.complete_payment_atomic(
+            "click",
+            click_trans_id,
+            expected_order_id=tx["order_id"],
+            merchant_prepare_id=expected_prepare_id,
+            expected_amount=req_amount,
+            raw_payload=data,
+        )
+
+        if not outcome or not outcome.get("success"):
+            code = (outcome or {}).get("code", "")
+            if code in ("TX_NOT_FOUND", "PREPARE_MISMATCH"):
+                err, note = ClickError.TRANSACTION_NOT_FOUND, "Transaction not found"
+            elif code in ("ORDER_MISMATCH", "ORDER_NOT_FOUND"):
+                err, note = ClickError.ORDER_NOT_FOUND, "Order not found"
+            elif code == "INCORRECT_AMOUNT":
+                err, note = ClickError.INCORRECT_AMOUNT, "Incorrect parameter amount"
+            elif code in ("ORDER_CANCELLED", "TX_CANCELLED"):
+                err, note = ClickError.TRANSACTION_CANCELLED, "Order or transaction cancelled"
+            elif code == "ALREADY_PAID":
+                err, note = ClickError.ALREADY_PAID, "Already paid"
+            elif code == "PROVIDER_MISMATCH":
+                err, note = ClickError.REQUEST_ERROR, "Provider mismatch"
+            else:
+                err, note = ClickError.UPDATE_FAILED, "Could not complete payment"
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.TRANSACTION_CANCELLED,
-                "error_note": "Transaction cancelled",
+                "error": err,
+                "error_note": note,
             }, None
 
-        # 4. Idempotency: allaqachon to'langan bo'lsa
-        if tx.get("status") == "paid":
-            order = await db.get_order_by_id(tx["order_id"])
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "merchant_confirm_id": merchant_prepare_id,
-                "error": ClickError.SUCCESS,
-                "error_note": "Success",
-            }, None
-
-        order = await db.get_order_by_id(tx["order_id"])
-        if not order:
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.ORDER_NOT_FOUND,
-                "error_note": "Order not found",
-            }, None
-        if order.get("status") == "cancelled":
-            return {
-                "click_trans_id": click_trans_id,
-                "merchant_trans_id": merchant_trans_id,
-                "error": ClickError.TRANSACTION_CANCELLED,
-                "error_note": "Order is cancelled",
-            }, None
-
-        # 5. Muvaffaqiyatli to'lovni saqlash
-        now_iso = _utc_now_iso()
-        await db.update_payment_transaction("click", click_trans_id, {
-            "status": "paid",
-            "perform_time": now_iso,
-            "raw_payload": data,
-        })
-        await db.mark_order_paid(order["id"], "click", click_trans_id)
-
-        order = await db.get_order_by_id(order["id"])
-        logger.info(f"Click to'lov muvaffaqiyatli qabul qilindi: Order #{order['id']}, ClickTx #{click_trans_id}")
+        paid_order = None
+        if not outcome.get("already_paid"):
+            paid_order = await db.get_order_by_id(outcome["order_id"])
+            logger.info("Click to'lov muvaffaqiyatli qabul qilindi: Order #%s, ClickTx #%s", outcome["order_id"], click_trans_id)
 
         return {
             "click_trans_id": click_trans_id,
             "merchant_trans_id": merchant_trans_id,
-            "merchant_confirm_id": merchant_prepare_id,
+            "merchant_confirm_id": outcome.get("merchant_prepare_id") or expected_prepare_id,
             "error": ClickError.SUCCESS,
             "error_note": "Success",
-        }, order
+        }, paid_order
 
     # ── 3. PAYME METODLARI (JSON-RPC 2.0) ───────────────────────────────────
     @staticmethod
@@ -451,9 +482,24 @@ class PaymentService:
 
     @classmethod
     async def process_payme_rpc(cls, payload: dict, auth_header: str) -> Tuple[dict, Optional[dict]]:
+        resp, paid_order, _ = await cls.process_payme_rpc_detailed(payload, auth_header)
+        return resp, paid_order
+
+    @classmethod
+    async def process_payme_rpc_detailed(
+        cls,
+        payload: dict,
+        auth_header: str,
+    ) -> Tuple[dict, Optional[dict], Optional[dict]]:
         rpc_id = payload.get("id")
         method = payload.get("method")
         params = payload.get("params") or {}
+        if not isinstance(params, dict):
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "error": {"code": PaymeError.INVALID_PARAMS, "message": "Invalid params"},
+            }, None, None
 
         settings = await db.get_click_and_payme_settings()
         secret_key = settings.get("payme_secret_key", "")
@@ -467,9 +513,10 @@ class PaymentService:
                     "code": PaymeError.AUTH_ERROR,
                     "message": "Insufficient privilege to perform this method",
                 },
-            }, None
+            }, None, None
 
         paid_order = None
+        refunded_order = None
         try:
             if method == "CheckPerformTransaction":
                 result = await cls._payme_check_perform_transaction(params)
@@ -478,7 +525,7 @@ class PaymentService:
             elif method == "PerformTransaction":
                 result, paid_order = await cls._payme_perform_transaction(params)
             elif method == "CancelTransaction":
-                result = await cls._payme_cancel_transaction(params)
+                result, refunded_order = await cls._payme_cancel_transaction(params)
             elif method == "CheckTransaction":
                 result = await cls._payme_check_transaction(params)
             elif method == "GetStatement":
@@ -491,26 +538,28 @@ class PaymentService:
                         "code": PaymeError.METHOD_NOT_FOUND,
                         "message": f"Method '{method}' not found",
                     },
-                }, None
+                }, None, None
 
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
                 "result": result,
-            }, paid_order
+            }, paid_order, refunded_order
 
         except PaymeException as pe:
+            err_obj: dict = {
+                "code": pe.code,
+                "message": pe.message,
+            }
+            if pe.data is not None:
+                err_obj["data"] = pe.data
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
-                "error": {
-                    "code": pe.code,
-                    "message": pe.message,
-                    "data": pe.data,
-                },
-            }, None
+                "error": err_obj,
+            }, None, None
         except Exception as e:
-            logger.exception(f"Payme RPC kutilmagan xatolik: {e}")
+            logger.exception("Payme RPC kutilmagan xatolik: %s", e)
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
@@ -518,13 +567,23 @@ class PaymentService:
                     "code": PaymeError.UNABLE_TO_PERFORM,
                     "message": "Internal server error",
                 },
-            }, None
+            }, None, None
+
+    @staticmethod
+    def _parse_tiyin_int(raw_amount) -> int:
+        if isinstance(raw_amount, bool) or not isinstance(raw_amount, int):
+            raise PaymeException(PaymeError.INVALID_AMOUNT, "Noto'g'ri to'lov summasi", "amount")
+        if raw_amount <= 0 or (raw_amount % 100) != 0:
+            raise PaymeException(PaymeError.INVALID_AMOUNT, "Noto'g'ri to'lov summasi", "amount")
+        return raw_amount
 
     @classmethod
     async def _payme_check_perform_transaction(cls, params: dict) -> dict:
         account = params.get("account") or {}
+        if not isinstance(account, dict):
+            raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma topilmadi", "order_id")
         order_id = str(account.get("order_id", "")).strip()
-        amount_tiyin = params.get("amount")
+        amount_tiyin = cls._parse_tiyin_int(params.get("amount"))
 
         order = await db.get_order_by_id(order_id)
         if not order:
@@ -536,8 +595,17 @@ class PaymentService:
         if order.get("payment_status") == "paid":
             raise PaymeException(PaymeError.ALREADY_DONE, "Buyurtma allaqachon to'langan")
 
+        if str(order.get("payment_method") or "").lower() != "payme":
+            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Buyurtma boshqa to'lov usulida yaratilgan")
+
+        active_other = await db.get_active_order_transaction_any_provider(order["id"])
+        if active_other:
+            if active_other.get("status") == "paid":
+                raise PaymeException(PaymeError.ALREADY_DONE, "Buyurtma allaqachon to'langan")
+            raise PaymeException(PaymeError.PENDING, "Buyurtma uchun faol tranzaksiya kutilmoqda")
+
         order_total_tiyin = int(float(order.get("total", 0))) * 100
-        if int(amount_tiyin or 0) <= 0 or int(amount_tiyin or 0) != order_total_tiyin:
+        if order_total_tiyin <= 0 or amount_tiyin != order_total_tiyin:
             raise PaymeException(PaymeError.INVALID_AMOUNT, "Noto'g'ri to'lov summasi", "amount")
 
         return {"allow": True}
@@ -545,185 +613,141 @@ class PaymentService:
     @classmethod
     async def _payme_create_transaction(cls, params: dict) -> dict:
         trans_id = str(params.get("id", "")).strip()
-        time_ms = int(params.get("time") or int(time.time() * 1000))
-        amount_tiyin = int(params.get("amount") or 0)
-        account = params.get("account") or {}
-        order_id = str(account.get("order_id", "")).strip()
-
         if not trans_id:
             raise PaymeException(PaymeError.INVALID_PARAMS, "Transaction id required", "id")
 
-        tx = await db.get_payment_transaction("payme", trans_id)
-        if tx:
-            if str(tx.get("order_id", "")).lstrip("#") != order_id.lstrip("#"):
-                raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma mos kelmadi", "order_id")
-            if int(tx.get("amount", 0)) * 100 != amount_tiyin:
-                raise PaymeException(PaymeError.INVALID_AMOUNT, "Noto'g'ri to'lov summasi", "amount")
+        raw_time = params.get("time")
+        if raw_time is None:
+            time_ms = int(time.time() * 1000)
+        elif isinstance(raw_time, bool) or not isinstance(raw_time, int) or raw_time <= 0:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Invalid time", "time")
+        else:
+            time_ms = raw_time
 
-            tx_status = tx.get("status")
-            tx_created_ms = int(datetime.fromisoformat(tx["created_at"].replace("Z", "+00:00")).timestamp() * 1000)
-
-            if tx_status == "created":
-                if int(time.time() * 1000) - tx_created_ms > 43_200_000:
-                    await db.update_payment_transaction("payme", trans_id, {
-                        "status": "cancelled",
-                        "cancel_reason": 4,
-                        "cancel_time": _utc_now_iso(),
-                    })
-                    raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya vaqti tugagan")
-                return {
-                    "create_time": tx_created_ms,
-                    "transaction": str(tx["id"]),
-                    "state": 1,
-                }
-            elif tx_status == "paid":
-                return {
-                    "create_time": tx_created_ms,
-                    "transaction": str(tx["id"]),
-                    "state": 2,
-                }
-            else:
-                raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya bekor qilingan")
-
-        await cls._payme_check_perform_transaction(params)
+        amount_tiyin = cls._parse_tiyin_int(params.get("amount"))
+        account = params.get("account") or {}
+        if not isinstance(account, dict):
+            raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma topilmadi", "order_id")
+        order_id = str(account.get("order_id", "")).strip()
 
         order = await db.get_order_by_id(order_id)
-        if order:
-            active_other = await db.get_active_order_transaction(order["id"], "payme")
-            if active_other and active_other.get("transaction_id") != trans_id:
-                raise PaymeException(PaymeError.PENDING, "Buyurtma uchun boshqa tranzaksiya kutilmoqda")
+        if not order:
+            raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma topilmadi", "order_id")
 
-        created_tx = await db.create_payment_transaction({
-            "order_id": order["id"] if order else order_id,
-            "provider": "payme",
-            "transaction_id": trans_id,
-            "amount": amount_tiyin // 100,
-            "status": "created",
-            "raw_payload": params,
-        })
-        if not created_tx:
-            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya saqlab bo'lmadi")
+        res = await db.create_payme_transaction_atomic(
+            order["id"],
+            trans_id,
+            amount_tiyin,
+            time_ms,
+            params,
+        )
+        if not res or not res.get("success"):
+            code = (res or {}).get("code", "")
+            if code == "ORDER_NOT_FOUND":
+                raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma topilmadi", "order_id")
+            if code == "INVALID_AMOUNT":
+                raise PaymeException(PaymeError.INVALID_AMOUNT, "Noto'g'ri to'lov summasi", "amount")
+            if code == "ALREADY_DONE":
+                raise PaymeException(PaymeError.ALREADY_DONE, "Buyurtma allaqachon to'langan")
+            if code == "PENDING":
+                raise PaymeException(PaymeError.PENDING, "Buyurtma uchun boshqa tranzaksiya kutilmoqda")
+            if code == "TIMEOUT":
+                raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya vaqti tugagan")
+            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiyani yaratib bo'lmadi")
 
         return {
-            "create_time": time_ms,
-            "transaction": str(created_tx["id"]),
-            "state": 1,
+            "create_time": int(res["create_time"]),
+            "transaction": str(res["transaction"]),
+            "state": int(res.get("state", 1)),
         }
 
     @classmethod
     async def _payme_perform_transaction(cls, params: dict) -> Tuple[dict, Optional[dict]]:
-        trans_id = str(params.get("id", ""))
-        tx = await db.get_payment_transaction("payme", trans_id)
-        if not tx:
-            raise PaymeException(PaymeError.TRANSACTION_NOT_FOUND, "Tranzaksiya topilmadi")
+        trans_id = str(params.get("id", "")).strip()
+        if not trans_id:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Transaction id required", "id")
 
-        tx_status = tx.get("status")
         now_ms = int(time.time() * 1000)
-        order_id = tx.get("order_id")
+        res = await db.complete_payment_atomic(
+            "payme",
+            trans_id,
+            now_ms=now_ms,
+            raw_payload=params,
+        )
 
-        if tx_status == "paid":
-            perform_ms = (
-                int(datetime.fromisoformat(tx["perform_time"].replace("Z", "+00:00")).timestamp() * 1000)
-                if tx.get("perform_time")
-                else now_ms
-            )
-            return {
-                "transaction": str(tx["id"]),
-                "perform_time": perform_ms,
-                "state": 2,
-            }, None  # Do not re-send duplicate Telegram notifications on Payme retries
+        if not res or not res.get("success"):
+            code = (res or {}).get("code", "")
+            if code == "TX_NOT_FOUND":
+                raise PaymeException(PaymeError.TRANSACTION_NOT_FOUND, "Tranzaksiya topilmadi")
+            if code == "ORDER_NOT_FOUND":
+                raise PaymeException(PaymeError.ORDER_NOT_FOUND, "Buyurtma topilmadi")
+            if code == "ALREADY_PAID":
+                raise PaymeException(PaymeError.ALREADY_DONE, "Buyurtma allaqachon to'langan")
+            if code == "TIMEOUT":
+                raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya vaqti tugagan")
+            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiyani amalga oshirib bo'lmadi")
 
-        if tx_status != "created":
-            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya to'lovga tayyor emas")
-
-        tx_created_ms = int(datetime.fromisoformat(tx["created_at"].replace("Z", "+00:00")).timestamp() * 1000)
-        if now_ms - tx_created_ms > 43_200_000:
-            await db.update_payment_transaction("payme", trans_id, {
-                "status": "cancelled",
-                "cancel_reason": 4,
-                "cancel_time": _utc_now_iso(),
-            })
-            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiya vaqti tugagan")
-
-        order = await db.get_order_by_id(order_id)
-        if not order or order.get("status") == "cancelled":
-            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Buyurtma bekor qilingan")
-
-        now_iso = _utc_now_iso()
-        await db.update_payment_transaction("payme", trans_id, {
-            "status": "paid",
-            "perform_time": now_iso,
-        })
-        await db.mark_order_paid(order["id"], "payme", trans_id)
-
-        order = await db.get_order_by_id(order["id"])
-        logger.info(f"Payme to'lov muvaffaqiyatli qabul qilindi: Order #{order_id}, PaymeTx #{trans_id}")
+        paid_order = None
+        if not res.get("already_paid"):
+            paid_order = await db.get_order_by_id(res["order_id"])
+            logger.info("Payme to'lov muvaffaqiyatli qabul qilindi: Order #%s, PaymeTx #%s", res["order_id"], trans_id)
 
         return {
-            "transaction": str(tx["id"]),
-            "perform_time": now_ms,
+            "transaction": str(res["transaction"]),
+            "perform_time": int(res["perform_time"]),
             "state": 2,
-        }, order
+        }, paid_order
 
     @classmethod
-    async def _payme_cancel_transaction(cls, params: dict) -> dict:
-        trans_id = str(params.get("id", ""))
-        reason = int(params.get("reason") or 0)
+    async def _payme_cancel_transaction(cls, params: dict) -> Tuple[dict, Optional[dict]]:
+        trans_id = str(params.get("id", "")).strip()
+        if not trans_id:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Transaction id required", "id")
+
+        raw_reason = params.get("reason")
+        if raw_reason is None or isinstance(raw_reason, bool):
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Reason required", "reason")
+        try:
+            reason = int(raw_reason)
+        except (TypeError, ValueError) as exc:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Invalid reason", "reason") from exc
+
         now_ms = int(time.time() * 1000)
+        res = await db.cancel_payme_transaction_atomic(trans_id, reason, now_ms=now_ms)
+        if not res or not res.get("success"):
+            code = (res or {}).get("code", "")
+            if code == "TX_NOT_FOUND":
+                raise PaymeException(PaymeError.TRANSACTION_NOT_FOUND, "Tranzaksiya topilmadi")
+            if code == "COULD_NOT_CANCEL":
+                raise PaymeException(
+                    PaymeError.COULD_NOT_CANCEL,
+                    "Buyurtma allaqachon yetkazilgan, to'lovni bekor qilib bo'lmaydi",
+                )
+            raise PaymeException(PaymeError.UNABLE_TO_PERFORM, "Tranzaksiyani bekor qilib bo'lmadi")
 
-        tx = await db.get_payment_transaction("payme", trans_id)
-        if not tx:
-            raise PaymeException(PaymeError.TRANSACTION_NOT_FOUND, "Tranzaksiya topilmadi")
-
-        tx_status = tx.get("status")
-        if tx_status == "cancelled":
-            cancel_ms = (
-                int(datetime.fromisoformat(tx["cancel_time"].replace("Z", "+00:00")).timestamp() * 1000)
-                if tx.get("cancel_time")
-                else now_ms
-            )
-            state = -2 if tx.get("perform_time") else -1
-            return {
-                "transaction": str(tx["id"]),
-                "cancel_time": cancel_ms,
-                "state": state,
-            }
-
-        was_paid = tx_status == "paid"
-        state = -2 if was_paid else -1
-        now_iso = _utc_now_iso()
-        await db.update_payment_transaction("payme", trans_id, {
-            "status": "cancelled",
-            "cancel_reason": reason,
-            "cancel_time": now_iso,
-        })
-        if was_paid and tx.get("order_id"):
-            await db.mark_order_payment_cancelled(tx["order_id"])
+        refunded_order = None
+        if res.get("was_paid") and not res.get("already_cancelled") and res.get("order_id"):
+            refunded_order = await db.get_order_by_id(res["order_id"])
 
         return {
-            "transaction": str(tx["id"]),
-            "cancel_time": now_ms,
-            "state": state,
-        }
+            "transaction": str(res["transaction"]),
+            "cancel_time": int(res["cancel_time"]),
+            "state": int(res["state"]),
+        }, refunded_order
 
     @classmethod
     async def _payme_check_transaction(cls, params: dict) -> dict:
-        trans_id = str(params.get("id", ""))
+        trans_id = str(params.get("id", "")).strip()
+        if not trans_id:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Transaction id required", "id")
+
         tx = await db.get_payment_transaction("payme", trans_id)
         if not tx:
             raise PaymeException(PaymeError.TRANSACTION_NOT_FOUND, "Tranzaksiya topilmadi")
 
-        create_ms = int(datetime.fromisoformat(tx["created_at"].replace("Z", "+00:00")).timestamp() * 1000)
-        perform_ms = (
-            int(datetime.fromisoformat(tx["perform_time"].replace("Z", "+00:00")).timestamp() * 1000)
-            if tx.get("perform_time")
-            else 0
-        )
-        cancel_ms = (
-            int(datetime.fromisoformat(tx["cancel_time"].replace("Z", "+00:00")).timestamp() * 1000)
-            if tx.get("cancel_time")
-            else 0
-        )
+        create_ms = _row_ms(tx, "create_time_ms", "created_at")
+        perform_ms = _row_ms(tx, "perform_time_ms", "perform_time") if (tx.get("perform_time_ms") or tx.get("perform_time")) else 0
+        cancel_ms = _row_ms(tx, "cancel_time_ms", "cancel_time") if (tx.get("cancel_time_ms") or tx.get("cancel_time")) else 0
 
         status = tx.get("status")
         if status == "created":
@@ -746,32 +770,32 @@ class PaymentService:
 
     @classmethod
     async def _payme_get_statement(cls, params: dict) -> dict:
-        from_ms = int(params.get("from") or 0)
-        to_ms = int(params.get("to") or int(time.time() * 1000))
-        from_iso = datetime.fromtimestamp(from_ms / 1000, tz=timezone.utc).isoformat()
-        to_iso = datetime.fromtimestamp(to_ms / 1000, tz=timezone.utc).isoformat()
+        raw_from = params.get("from")
+        raw_to = params.get("to")
+        if raw_from is None or raw_to is None or isinstance(raw_from, bool) or isinstance(raw_to, bool):
+            raise PaymeException(PaymeError.INVALID_PARAMS, "from and to timestamps required", "from")
+        try:
+            from_ms = int(raw_from)
+            to_ms = int(raw_to)
+        except (TypeError, ValueError) as exc:
+            raise PaymeException(PaymeError.INVALID_PARAMS, "Invalid from/to range", "from") from exc
 
         try:
             transactions = await db._query(
                 """
                 SELECT * FROM payment_transactions
-                WHERE provider = %s AND created_at >= %s AND created_at <= %s
+                WHERE provider = %s
+                  AND COALESCE(create_time_ms, FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::BIGINT) >= %s
+                  AND COALESCE(create_time_ms, FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::BIGINT) <= %s
+                ORDER BY COALESCE(create_time_ms, FLOOR(EXTRACT(EPOCH FROM created_at) * 1000)::BIGINT) ASC
                 """,
-                ("payme", from_iso, to_iso),
+                ("payme", from_ms, to_ms),
             )
             transactions_list = []
             for row in transactions:
-                c_ms = int(datetime.fromisoformat(row["created_at"].replace("Z", "+00:00")).timestamp() * 1000)
-                p_ms = (
-                    int(datetime.fromisoformat(row["perform_time"].replace("Z", "+00:00")).timestamp() * 1000)
-                    if row.get("perform_time")
-                    else 0
-                )
-                cn_ms = (
-                    int(datetime.fromisoformat(row["cancel_time"].replace("Z", "+00:00")).timestamp() * 1000)
-                    if row.get("cancel_time")
-                    else 0
-                )
+                c_ms = _row_ms(row, "create_time_ms", "created_at")
+                p_ms = _row_ms(row, "perform_time_ms", "perform_time") if (row.get("perform_time_ms") or row.get("perform_time")) else 0
+                cn_ms = _row_ms(row, "cancel_time_ms", "cancel_time") if (row.get("cancel_time_ms") or row.get("cancel_time")) else 0
                 st = 1 if row["status"] == "created" else (2 if row["status"] == "paid" else (-2 if p_ms > 0 else -1))
                 transactions_list.append({
                     "id": row["transaction_id"],
@@ -787,7 +811,7 @@ class PaymentService:
                 })
             return {"transactions": transactions_list}
         except Exception as e:
-            logger.error(f"Payme GetStatement failed: {e}")
+            logger.error("Payme GetStatement failed: %s", e)
             return {"transactions": []}
 
 

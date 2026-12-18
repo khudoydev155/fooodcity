@@ -2,7 +2,7 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { ArrowUpRight, Clock3, MapPin } from 'lucide-react';
 import { BrandImageSlot, BurgerMark } from '@/components/BurgerMark';
-import { fetchPublicConfig, type BranchInfo } from '@/lib/api';
+import { fetchPublicConfigSafe, type BranchInfo } from '@/lib/api';
 import { formatPrice, getLocalizedField, getMessages, isLocale, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
@@ -100,7 +100,7 @@ export default async function BranchesPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
   const branches = config.available ? config.branches : [];
   const mappedBranches = branches
     .map((branch) => ({ branch, coordinates: getCoordinates(branch) }))

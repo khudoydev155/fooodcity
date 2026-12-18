@@ -142,7 +142,7 @@ export async function proxyOrderSubresource(
   req: Request,
   orderId: string,
   subpath: string,
-  options: { method: 'GET' | 'POST'; queryPassThrough?: string[] } = { method: 'GET' },
+  options: { method: 'GET' | 'POST'; queryPassThrough?: string[]; body?: string } = { method: 'GET' },
 ): Promise<NextResponse> {
   if (options.method === 'POST') {
     const originErr = assertSameOrigin(req);
@@ -169,6 +169,9 @@ export async function proxyOrderSubresource(
   if (trackingToken) {
     headers['X-Tracking-Token'] = trackingToken;
   }
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
 
   const searchOut = new URLSearchParams();
   for (const key of options.queryPassThrough || []) {
@@ -181,6 +184,7 @@ export async function proxyOrderSubresource(
   const upstream = await forwardBackendJson(req, targetPath, {
     method: options.method,
     headers,
+    body: options.body,
   });
 
   const res = NextResponse.json(upstream.data, { status: upstream.status, headers: noStoreHeaders() });

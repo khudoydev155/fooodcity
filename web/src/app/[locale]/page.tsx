@@ -7,9 +7,9 @@ import { MotionReveal } from '@/components/MotionReveal';
 import { PopularDishesView } from '@/components/PopularDishesView';
 import {
   buildMenuRedirectHref,
-  fetchMenuCatalog,
-  fetchPromotions,
-  fetchPublicConfig,
+  fetchMenuCatalogSafe,
+  fetchPromotionsSafe,
+  fetchPublicConfigSafe,
   getMenuImage,
   resolveMediaUrl,
   sanitizeExternalHref,
@@ -27,9 +27,9 @@ export default async function HomePage({
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
   const [config, catalog, promotions] = await Promise.all([
-    fetchPublicConfig(),
-    fetchMenuCatalog(),
-    fetchPromotions(),
+    fetchPublicConfigSafe(),
+    fetchMenuCatalogSafe(),
+    fetchPromotionsSafe(),
   ]);
 
   const categories = [...catalog.categories].sort(

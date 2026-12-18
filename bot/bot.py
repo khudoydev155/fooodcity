@@ -50,37 +50,142 @@ async def setup_chat_menu_button(bot: Bot) -> None:
             logger.warning("Failed to configure chat menu button: %s", e)
 
 
+_reaper_task: asyncio.Task | None = None
+_sla_task: asyncio.Task | None = None
+
+
+def get_bot_from_app(app: web.Application) -> Bot | None:
+    from bot.api.security import get_app_bot
+    return get_app_bot(app)
+
+
+def build_webhook_path(secret: str | None = None) -> str:
+    clean_secret = (config.WEBHOOK_SECRET if secret is None else secret).strip()
+    return f"/webhook/{clean_secret}"
+
+
+def build_webhook_url(base_url: str | None = None, secret: str | None = None) -> str:
+    base = (config.WEBHOOK_URL if base_url is None else base_url).strip().rstrip("/")
+    return f"{base}{build_webhook_path(secret)}"
+
+
+async def _pending_order_reaper_loop() -> None:
+    """Periodically cancels stale unpaid online orders to release coupons & points."""
+    while True:
+        try:
+            await asyncio.sleep(300)
+            if db.is_configured:
+                expired = await db.expire_stale_pending_orders(config.PENDING_ONLINE_ORDER_TTL_MINUTES)
+                if expired:
+                    logger.info("Expired %s stale pending online order(s)", expired)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Pending order reaper iteration failed: %s", exc)
+
+
+async def _sla_watchdog_loop(bot: Bot) -> None:
+    """Alerts ADMIN_CHAT_ID once when new orders wait unaccepted beyond ORDER_SLA_ALERT_MINUTES."""
+    while True:
+        try:
+            await asyncio.sleep(120)
+            if not (db.is_configured and config.ADMIN_CHAT_ID):
+                continue
+            threshold = max(1, int(getattr(config, "ORDER_SLA_ALERT_MINUTES", 10) or 10))
+            stale_orders = await db.get_stale_new_orders(threshold)
+            for order in stale_orders:
+                oid = str(order.get("id") or "")
+                try:
+                    await bot.send_message(
+                        config.ADMIN_CHAT_ID,
+                        (
+                            f"⏰ <b>SLA Ogohlantirish!</b>\n\n"
+                            f"🔖 Buyurtma: <b>#{oid}</b>\n"
+                            f"⌛ {threshold} daqiqadan beri <b>Yangi</b> holatda kutilmoqda!\n"
+                            f"💰 Summa: <b>{int(order.get('total') or 0):,} so'm</b>"
+                        ),
+                        parse_mode="HTML",
+                    )
+                    await db.mark_order_sla_alerted(oid)
+                except Exception as exc:
+                    logger.warning("SLA watchdog alert failed for order %s: %s", oid, exc)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("SLA watchdog iteration failed: %s", exc)
+
+
 async def on_startup(bot: Bot) -> None:
+    global _reaper_task, _sla_task
     await setup_chat_menu_button(bot)
+    if db.is_configured and _reaper_task is None:
+        _reaper_task = asyncio.create_task(_pending_order_reaper_loop())
+    if db.is_configured and _sla_task is None:
+        _sla_task = asyncio.create_task(_sla_watchdog_loop(bot))
+
     if config.LOCAL_API_ONLY or config.LOCAL_POLLING:
         logger.info("Local mode: Telegram webhook was left unchanged.")
         return
 
-    webhook_url = f"{config.WEBHOOK_URL}/webhook{config.WEBHOOK_SECRET}"
-    await bot.delete_webhook(drop_pending_updates=True)
+    secret = config.WEBHOOK_SECRET.strip()
+    webhook_url = build_webhook_url(secret=secret)
     await bot.set_webhook(
         url=webhook_url,
         allowed_updates=["message", "callback_query", "web_app_data"],
-        secret_token=config.WEBHOOK_SECRET,
+        secret_token=secret,
+        drop_pending_updates=False,
     )
-    logger.info(f"🚀 Webhook set to: {webhook_url}")
+    info = await bot.get_webhook_info()
+    if info.url != webhook_url:
+        raise RuntimeError(f"Telegram webhook verification mismatch: expected {webhook_url}, got {info.url!r}")
+    logger.info(
+        "🚀 Webhook verified: url=%s pending_updates=%s last_error=%s",
+        info.url,
+        getattr(info, "pending_update_count", 0),
+        getattr(info, "last_error_message", None),
+    )
 
 
 async def on_shutdown(bot: Bot):
+    global _reaper_task, _sla_task
     logger.info("🔻 Shutting down...")
+    for task in (_reaper_task, _sla_task):
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+    _reaper_task = None
+    _sla_task = None
     await bot.session.close()
     db.shutdown()
 
 
-async def health(request):
+async def _check_readiness() -> tuple[dict, int]:
+    checks: dict[str, object] = {
+        "database": False,
+        "storage_configured": db.storage_client is not None,
+        "fsm_mode": "redis" if (config.REDIS_URL or "").strip() else ("postgres" if db.is_configured else "memory"),
+    }
     if not db.is_configured:
-        return web.json_response({"status": "error", "detail": "database not configured"}, status=503)
+        return {"status": "error", "detail": "database not configured", "checks": checks}, 503
     try:
-        await asyncio.wait_for(db._query("SELECT id FROM categories LIMIT 1"), timeout=5)
+        await asyncio.wait_for(db._query("SELECT 1 AS ok"), timeout=5)
+        checks["database"] = True
     except Exception as e:
         logger.error(f"health check: database unreachable: {e}")
-        return web.json_response({"status": "error", "detail": "database unreachable"}, status=503)
-    return web.json_response({"status": "ok"})
+        return {"status": "error", "detail": "database unreachable", "checks": checks}, 503
+    return {"status": "ok", "checks": checks}, 200
+
+
+async def health(request):
+    payload, code = await _check_readiness()
+    return web.json_response(payload, status=code)
+
+
+async def live_health(request):
+    return web.json_response({"status": "alive"})
 
 
 def main():
@@ -93,9 +198,9 @@ def main():
 
     validate_startup_config(config)
 
-    from aiogram.fsm.storage.memory import MemoryStorage
+    from bot.fsm_storage import build_fsm_storage
     bot = Bot(token=config.BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher(storage=MemoryStorage())
+    dp = Dispatcher(storage=build_fsm_storage())
 
     # Register Middlewares on both messages and callback queries
     throttle_mw = ThrottleMiddleware()
@@ -123,12 +228,14 @@ def main():
     dp.startup.register(on_startup)
     dp.shutdown.register(on_shutdown)
 
-    app = web.Application(client_max_size=MAX_RECEIPT_UPLOAD_BYTES + 1024 * 1024)
+    app = web.Application(client_max_size=13 * 1024 * 1024)
     from bot.api.security import security_middleware
     from bot.utils.rate_limiter import rate_limit_middleware
     app.middlewares.append(security_middleware)
     app.middlewares.append(rate_limit_middleware)
     app.router.add_get("/health", health)
+    app.router.add_get("/ready", health)
+    app.router.add_get("/live", live_health)
 
     app.add_routes(routes)
 
@@ -151,16 +258,17 @@ def main():
 
     setup_cors(app)
 
-    webhook_path = f"/webhook/{config.WEBHOOK_SECRET}"
+    webhook_path = build_webhook_path()
     handler = SimpleRequestHandler(
         dispatcher=dp,
         bot=bot,
-        secret_token=config.WEBHOOK_SECRET,
+        secret_token=config.WEBHOOK_SECRET.strip(),
     )
     handler.register(app, path=webhook_path)
     if not config.LOCAL_POLLING:
         setup_application(app, dp, bot=bot)
-    app["bot"] = bot
+    from bot.api.security import BOT_APP_KEY
+    app[BOT_APP_KEY] = bot
 
     if config.LOCAL_POLLING:
         async def run_local() -> None:

@@ -63,6 +63,26 @@ import { t } from './i18n';
 import { ClickLogo, PaymeLogo, CashLogo } from './PaymentIcons';
 import type { MenuItem, Category, Cart, AppliedCoupon, UserOrder, OrderStatus, Profile, Avatar, Promotion } from './types';
 
+interface PublicBranch {
+  id?: string;
+  name_uz?: string;
+  name_ru?: string;
+  name_en?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  radius_km?: number | null;
+  min_order_amount?: number | null;
+  is_active?: boolean;
+  delivery_enabled?: boolean;
+}
+
+interface PricingConfig {
+  deliveryFee: number;
+  maxRadiusKm: number;
+  pointValueUzs: number;
+  maxDiscountPercent: number;
+}
+
 interface TrackingPayment {
   method: 'cash' | 'click' | 'payme';
   status: 'pending' | 'paid' | 'rejected' | 'cancelled';
@@ -74,6 +94,8 @@ interface TrackingPayment {
 type Page = 'menu' | 'cart' | 'orders' | 'wishlist' | 'profile' | 'contact' | 'success' | 'tracking';
 type OrdersState = UserOrder[] | null | 'error' | 'no-auth';
 type FulfillmentMode = 'delivery' | 'pickup';
+
+const CART_STORAGE_KEY = 'gusto_miniapp_cart_v1';
 
 const BOT_USERNAME = String(import.meta.env.VITE_BOT_USERNAME || 'foood_city_official_bot').replace(/^@/, '');
 
@@ -150,6 +172,50 @@ function readStoredWishlist(): string[] {
   }
 }
 
+function readStoredCart(): Cart {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, { item?: MenuItem; qty?: number }>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const safeCart: Cart = {};
+    Object.entries(parsed).forEach(([key, entry]) => {
+      const qty = Math.trunc(Number(entry?.qty ?? 0));
+      if (entry?.item && typeof entry.item.id === 'string' && qty > 0 && qty <= 99) {
+        safeCart[key] = { item: entry.item, qty };
+      }
+    });
+    return safeCart;
+  } catch {
+    return {};
+  }
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function extractDeepOrderId(): string | null {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryOrder = (params.get('order_id') || '').trim().replace(/^#/, '');
+    if (queryOrder) return queryOrder;
+    const startParam = (tg.initDataUnsafe?.start_param || '').trim();
+    if (startParam.startsWith('order_')) {
+      return startParam.slice('order_'.length).trim().replace(/^#/, '') || null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function AvatarGlyph({ icon, size = 22 }: { icon: Avatar['icon']; size?: number }) {
   const props = { size, strokeWidth: 2.2, color: '#FFFFFF', 'aria-hidden': true as const };
   switch (icon) {
@@ -191,7 +257,15 @@ export default function App() {
   const [selectedProduct, setSelectedProduct] = useState<MenuItem | null>(null);
   const [selectedStoryIndex, setSelectedStoryIndex] = useState<number | null>(null);
   const [showMenuDrawer, setShowMenuDrawer] = useState(false);
-  const [cart, setCart] = useState<Cart>({});
+  const [cart, setCart] = useState<Cart>(readStoredCart);
+  const [pricingConfig, setPricingConfig] = useState<PricingConfig>({
+    deliveryFee: DELIVERY_FEE,
+    maxRadiusKm: 15,
+    pointValueUzs: 10,
+    maxDiscountPercent: 30,
+  });
+  const [branches, setBranches] = useState<PublicBranch[]>([]);
+  const [geoCoords, setGeoCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [wishlist, setWishlist] = useState<string[]>(readStoredWishlist);
   const [currentCat, setCurrentCat] = useState<string>('all');
   const [search, setSearch] = useState('');
@@ -208,8 +282,11 @@ export default function App() {
     click: false,
     payme: false,
   });
+  const [cashRestricted, setCashRestricted] = useState<boolean>(false);
+  const [cashRestrictedReason, setCashRestrictedReason] = useState<string | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<'click' | 'payme' | 'cash'>('cash');
   const [ordering, setOrdering] = useState(false);
+  const [payingNow, setPayingNow] = useState(false);
   const [orders, setOrders] = useState<OrdersState>(null);
   const [profile, setProfile] = useState<Profile>({ points: 0, orders: 0, spent: 0 });
   const [phoneVerified, setPhoneVerified] = useState<boolean | null>(null);
@@ -226,6 +303,7 @@ export default function App() {
   const [successPoints, setSuccessPoints] = useState<string | null>(null);
   const [trackingId, setTrackingId] = useState<string | null>(null);
   const [trackingStatus, setTrackingStatus] = useState<OrderStatus | null>(null);
+  const [trackingFulfillmentMode, setTrackingFulfillmentMode] = useState<FulfillmentMode>('delivery');
   const [trackingPayment, setTrackingPayment] = useState<TrackingPayment | null>(null);
   const [showRating, setShowRating] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
@@ -238,8 +316,12 @@ export default function App() {
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const trackingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const trackingPaymentUrlRef = useRef<string | null>(null);
+  const trackingIdRef = useRef<string | null>(null);
+  trackingIdRef.current = trackingId;
   const checkoutIdemKeyRef = useRef<string | null>(null);
   const geo = useRef<{ lat: number | null; lon: number | null }>({ lat: null, lon: null });
+  const categoriesRef = useRef<Category[]>([]);
+  categoriesRef.current = categories;
   const pageRef = useRef<Page>(page);
   const menuLoadController = useRef<AbortController | null>(null);
   const bannerTouchStart = useRef<number | null>(null);
@@ -281,6 +363,33 @@ export default function App() {
     toastTimer.current = setTimeout(() => setToast(t => ({ ...t, show: false })), 2500);
   }, []);
 
+  const reconcileCartWithMenu = useCallback((latestMenu: MenuItem[]) => {
+    const byId = new Map(latestMenu.map(item => [item.id, item]));
+    let removedAny = false;
+    setCart(prev => {
+      const entries = Object.entries(prev);
+      if (entries.length === 0) return prev;
+      let changed = false;
+      const next: Cart = {};
+      for (const [id, entry] of entries) {
+        const fresh = byId.get(id);
+        if (!fresh || !fresh.is_available) {
+          removedAny = true;
+          changed = true;
+          continue;
+        }
+        if (fresh.price !== entry.item.price || fresh.name_uz !== entry.item.name_uz || fresh.image_url !== entry.item.image_url) {
+          changed = true;
+        }
+        next[id] = { item: fresh, qty: entry.qty };
+      }
+      return changed ? next : prev;
+    });
+    if (removedAny) {
+      showToast(t('menuUpdatedCart', lang));
+    }
+  }, [showToast]);
+
   const loadMenu = useCallback(async (): Promise<void> => {
     menuLoadController.current?.abort();
     const controller = new AbortController();
@@ -297,6 +406,7 @@ export default function App() {
         image_url: menuItemImageUrl(item)
       }));
       setMenuItems(items);
+      reconcileCartWithMenu(items);
 
       const catMap = new Map<string, Category>();
       items.forEach(item => {
@@ -315,15 +425,34 @@ export default function App() {
     } catch (e) {
       if (controller.signal.aborted) return;
       console.error('Menu load error:', e);
-      setMenuError(e instanceof Error ? e.message : "Menyuni yuklab bo'lmadi");
+      setMenuError(e instanceof Error ? e.message : t('menuUnavailable', lang));
     } finally {
       if (!controller.signal.aborted) setMenuLoading(false);
     }
-  }, []);
+  }, [reconcileCartWithMenu]);
 
   // INIT
   useEffect(() => {
     void loadMenu();
+    void fetch(`${API_BASE}/api/public/config`)
+      .then(async res => (res.ok ? res.json() : null))
+      .then((cfg: {
+        delivery?: { fee?: number; max_radius_km?: number };
+        loyalty?: { point_value_uzs?: number; max_discount_percent?: number };
+        branches?: PublicBranch[];
+      } | null) => {
+        if (!cfg) return;
+        setPricingConfig({
+          deliveryFee: typeof cfg.delivery?.fee === 'number' && cfg.delivery.fee >= 0 ? cfg.delivery.fee : DELIVERY_FEE,
+          maxRadiusKm: typeof cfg.delivery?.max_radius_km === 'number' && cfg.delivery.max_radius_km > 0 ? cfg.delivery.max_radius_km : 15,
+          pointValueUzs: typeof cfg.loyalty?.point_value_uzs === 'number' && cfg.loyalty.point_value_uzs > 0 ? cfg.loyalty.point_value_uzs : 10,
+          maxDiscountPercent: typeof cfg.loyalty?.max_discount_percent === 'number' && cfg.loyalty.max_discount_percent > 0 ? cfg.loyalty.max_discount_percent : 30,
+        });
+        if (Array.isArray(cfg.branches)) {
+          setBranches(cfg.branches);
+        }
+      })
+      .catch(() => {});
     void fetch(`${API_BASE}/api/payments/methods`)
       .then(async res => (res.ok ? res.json() : null))
       .then((methods: { cash?: boolean; click?: boolean; payme?: boolean } | null) => {
@@ -358,13 +487,17 @@ export default function App() {
         console.warn('Telegram fullscreen request was not accepted:', error);
       }
     }
-    const init = () => {
+    const deepOrderId = extractDeepOrderId();
+    if (deepOrderId) {
+      showOrderTracking(deepOrderId);
+      setSplashFading(true);
+      setTimeout(() => setSplashVisible(false), 300);
+    } else {
       setTimeout(() => {
         setSplashFading(true);
         setTimeout(() => setSplashVisible(false), 500);
       }, 1200);
     }
-    init();
     loadProfile(); // lojallik ballari savatda ko'rinishi uchun boshidayoq yuklanadi
     // Forced Splash Dismissal (Safety Net)
     const safety = setTimeout(() => {
@@ -380,7 +513,12 @@ export default function App() {
 
   useEffect(() => {
     const refreshProfileOnReturn = () => {
-      if (document.visibilityState === 'visible') loadProfile();
+      if (document.visibilityState === 'visible') {
+        loadProfile();
+        if (pageRef.current === 'tracking' && trackingIdRef.current) {
+          void updateTracking(trackingIdRef.current);
+        }
+      }
     };
     document.addEventListener('visibilitychange', refreshProfileOnReturn);
     return () => document.removeEventListener('visibilitychange', refreshProfileOnReturn);
@@ -390,14 +528,18 @@ export default function App() {
 
   // SUPABASE REALTIME
   useEffect(() => {
-    const channel = supabaseClient
+    if (!supabaseClient) return;
+    const client = supabaseClient;
+    const channel = client
       .channel('menu_changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'menu_items' }, (payload) => {
         setMenuItems(prev => {
           if (payload.eventType === 'INSERT') {
             const inserted = payload.new as MenuItem & { is_deleted?: boolean };
             if (inserted.is_deleted) return prev;
-            return [...prev, { ...inserted, image_url: menuItemImageUrl(inserted) }];
+            const matchedCat = categoriesRef.current.find(c => c.id === inserted.category_id) || inserted.categories || null;
+            const enriched = { ...inserted, categories: matchedCat, image_url: menuItemImageUrl(inserted) };
+            return prev.some(i => i.id === enriched.id) ? prev : [...prev, enriched];
           }
           if (payload.eventType === 'UPDATE') {
             const updated = payload.new as MenuItem & { is_deleted?: boolean };
@@ -405,7 +547,12 @@ export default function App() {
               return prev.filter(i => i.id !== updated.id);
             }
             return prev.map(i => i.id === updated.id
-              ? { ...i, ...updated, image_url: menuItemImageUrl({ ...i, ...updated }) }
+              ? {
+                  ...i,
+                  ...updated,
+                  categories: i.categories || categoriesRef.current.find(c => c.id === updated.category_id) || null,
+                  image_url: menuItemImageUrl({ ...i, ...updated }),
+                }
               : i);
           }
           if (payload.eventType === 'DELETE') {
@@ -414,11 +561,17 @@ export default function App() {
           }
           return prev;
         });
-        showToast("Menyu yangilandi");
+        showToast(t('menuUpdated', lang));
       })
       .subscribe();
-    return () => { supabaseClient.removeChannel(channel); };
+    return () => { client.removeChannel(channel); };
   }, [showToast]);
+
+  useEffect(() => {
+    if (menuItems.length > 0) {
+      reconcileCartWithMenu(menuItems);
+    }
+  }, [menuItems, reconcileCartWithMenu]);
 
   // Derived cart values
   const cartValues = Object.values(cart);
@@ -438,17 +591,79 @@ export default function App() {
     }
   }
 
+  const pointValue = pricingConfig.pointValueUzs > 0 ? pricingConfig.pointValueUzs : 10;
+  const maxPointsCap = Math.floor(subtotal * (pricingConfig.maxDiscountPercent / 100));
+  const payableAfterCoupon = Math.max(0, subtotal - discount);
   let pointsUsed = 0;
   if (usePoints) {
-    pointsUsed = Math.min(subtotal * 0.3, userPoints * 10);
+    const rawCap = Math.min(maxPointsCap, payableAfterCoupon, userPoints * pointValue);
+    pointsUsed = Math.max(0, Math.floor(rawCap / pointValue) * pointValue);
   }
 
-  const deliveryFee = fulfillmentMode === 'delivery' ? DELIVERY_FEE : 0;
-  const total = subtotal + deliveryFee - discount - pointsUsed;
-  const orderDisabled = !((fulfillmentMode === 'pickup' || address.trim().length > 5) && Object.keys(cart).length > 0) || ordering;
+  const canUseCash = availablePaymentMethods.cash && !cashRestricted;
+  const paymentMethodValid =
+    paymentMethod === 'cash'
+      ? canUseCash
+      : paymentMethod === 'click'
+        ? availablePaymentMethods.click
+        : availablePaymentMethods.payme;
 
-  // Savat bo'shaganda eski kupon va ball tanlovi tozalanadi; savat o'zgarganda idempotency key yangilanadi
+  useEffect(() => {
+    if (paymentMethod === 'cash' && !canUseCash) {
+      if (availablePaymentMethods.click) setPaymentMethod('click');
+      else if (availablePaymentMethods.payme) setPaymentMethod('payme');
+    }
+  }, [paymentMethod, canUseCash, availablePaymentMethods.click, availablePaymentMethods.payme]);
+
+  const deliveryFee = fulfillmentMode === 'delivery' ? pricingConfig.deliveryFee : 0;
+  const total = Math.max(0, subtotal + deliveryFee - discount - pointsUsed);
+
+  let deliveryZoneError: string | null = null;
+  if (fulfillmentMode === 'delivery') {
+    const activeBranches = branches.filter(b => b.is_active !== false && b.delivery_enabled !== false);
+    const geoBranches = activeBranches.filter(
+      b => typeof b.latitude === 'number' && typeof b.longitude === 'number'
+    );
+    let matchedBranch: PublicBranch | null = null;
+    if (geoCoords && geoBranches.length > 0) {
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const b of geoBranches) {
+        const dist = haversineKm(geoCoords.lat, geoCoords.lon, Number(b.latitude), Number(b.longitude));
+        if (dist < bestDist) {
+          bestDist = dist;
+          matchedBranch = b;
+        }
+      }
+      const allowedRadius = Number(matchedBranch?.radius_km || pricingConfig.maxRadiusKm || 15);
+      if (bestDist > allowedRadius) {
+        deliveryZoneError = t('outOfZoneError', lang);
+      }
+    }
+    const minOrderValues = matchedBranch?.min_order_amount
+      ? [Number(matchedBranch.min_order_amount)]
+      : activeBranches.map(b => Number(b.min_order_amount || 0)).filter(v => v > 0);
+    const minRequired = minOrderValues.length > 0 ? Math.min(...minOrderValues) : 0;
+    if (!deliveryZoneError && minRequired > 0 && subtotal > 0 && subtotal < minRequired) {
+      deliveryZoneError = `${t('minOrderErrorPrefix', lang)}: ${minRequired.toLocaleString()} so'm`;
+    }
+  }
+
+  const orderDisabled = !(
+    (fulfillmentMode === 'pickup' || address.trim().length > 5)
+    && Object.keys(cart).length > 0
+    && paymentMethodValid
+    && !deliveryZoneError
+  ) || ordering;
+
+  // Savat bo'shaganda eski kupon va ball tanlovi tozalanadi; savat o'zgarganda localStorage va idempotency key yangilanadi
   const cartEmpty = cartValues.length === 0;
+  useEffect(() => {
+    try {
+      localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart]);
   useEffect(() => {
     checkoutIdemKeyRef.current = null;
   }, [cart]);
@@ -491,7 +706,7 @@ export default function App() {
         next = prev.filter(x => x !== id);
       } else {
         next = [...prev, id];
-        showToast("Saqlandi");
+        showToast(t('savedWishlist', lang));
       }
       localStorage.setItem('wishlist', JSON.stringify(next));
       return next;
@@ -506,10 +721,58 @@ export default function App() {
     }
     setPage(p);
     window.scrollTo(0, 0);
+    if (p === 'cart') void loadMenu();
     if (p === 'orders') fetchOrders();
     if (p === 'profile') loadProfile();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadMenu]);
+
+  useEffect(() => {
+    const hasOverlay = Boolean(
+      selectedProduct ||
+      selectedStoryIndex !== null ||
+      showMenuDrawer ||
+      avatarModalOpen ||
+      cancelOrderId !== null
+    );
+    const shouldShowBack = hasOverlay || page !== 'menu';
+    const backBtn = tg.BackButton;
+    const handleBack = () => {
+      if (cancelOrderId !== null) {
+        setCancelOrderId(null);
+      } else if (avatarModalOpen) {
+        setAvatarModalOpen(false);
+      } else if (selectedStoryIndex !== null) {
+        setSelectedStoryIndex(null);
+      } else if (selectedProduct) {
+        setSelectedProduct(null);
+      } else if (showMenuDrawer) {
+        setShowMenuDrawer(false);
+      } else if (page === 'tracking') {
+        nav('orders');
+      } else if (page !== 'menu') {
+        nav('menu');
+      }
+    };
+    if (backBtn) {
+      if (shouldShowBack) {
+        backBtn.show();
+        backBtn.onClick(handleBack);
+      } else {
+        backBtn.hide();
+      }
+    }
+    if ((page === 'cart' && cartCount > 0) || Boolean(selectedProduct) || cancelOrderId !== null) {
+      tg.enableClosingConfirmation?.();
+    } else {
+      tg.disableClosingConfirmation?.();
+    }
+    return () => {
+      if (backBtn && shouldShowBack) {
+        backBtn.offClick(handleBack);
+      }
+    };
+  }, [page, selectedProduct, selectedStoryIndex, showMenuDrawer, avatarModalOpen, cancelOrderId, cartCount, nav]);
 
   function setCat(id: string): void {
     setCurrentCat(id);
@@ -556,6 +819,7 @@ export default function App() {
   // LOCATION
   async function onLocationSuccess(latitude: number, longitude: number): Promise<void> {
     geo.current = { lat: latitude, lon: longitude };
+    setGeoCoords({ lat: latitude, lon: longitude });
     setAddress("Manzil aniqlanmoqda...");
     setAddressDisabled(true);
     const addr = await reverseGeocode(latitude, longitude);
@@ -623,7 +887,8 @@ export default function App() {
     }
   }
 
-  async function fetchPaymentLink(orderId: string, provider: string): Promise<void> {
+  async function fetchPaymentLink(orderId: string, provider: string, openNow = false): Promise<string | null> {
+    if (openNow) setPayingNow(true);
     try {
       const res = await fetch(`${API_BASE}/api/order/${orderId}/payment-link?provider=${provider}`, {
         headers: authHeaders(),
@@ -633,11 +898,24 @@ export default function App() {
         if (d?.payment_url) {
           trackingPaymentUrlRef.current = d.payment_url;
           setTrackingPayment(prev => prev ? { ...prev, paymentUrl: d.payment_url } : null);
+          if (openNow) {
+            openPaymentUrl(d.payment_url);
+          }
+          return d.payment_url as string;
         }
+      }
+      if (openNow) {
+        showToast(t('errorTitle', lang));
       }
     } catch (e) {
       console.error('fetchPaymentLink error:', e);
+      if (openNow) {
+        showToast(t('errorTitle', lang));
+      }
+    } finally {
+      if (openNow) setPayingNow(false);
     }
+    return null;
   }
 
   // ORDER
@@ -657,6 +935,18 @@ export default function App() {
       const el = document.getElementById('phone-input');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el?.focus();
+      return;
+    }
+
+    if (paymentMethod === 'cash' && !canUseCash) {
+      showToast(t('cashRestrictedBanner', lang));
+      if (availablePaymentMethods.click) setPaymentMethod('click');
+      else if (availablePaymentMethods.payme) setPaymentMethod('payme');
+      return;
+    }
+
+    if (deliveryZoneError) {
+      showToast(deliveryZoneError);
       return;
     }
 
@@ -687,9 +977,15 @@ export default function App() {
 
     let ptsUsed = 0;
     if (usePoints) {
-      ptsUsed = Math.trunc(Math.min(sub * 0.3, userPoints * 10)) || 0;
+      const pv = pricingConfig.pointValueUzs > 0 ? pricingConfig.pointValueUzs : 10;
+      const cap = Math.min(
+        Math.floor(sub * (pricingConfig.maxDiscountPercent / 100)),
+        Math.max(0, sub - disc),
+        userPoints * pv,
+      );
+      ptsUsed = Math.max(0, Math.floor(cap / pv) * pv);
     }
-    const delivery_fee = fulfillmentMode === 'delivery' ? DELIVERY_FEE : 0;
+    const delivery_fee = fulfillmentMode === 'delivery' ? pricingConfig.deliveryFee : 0;
 
     const locationPayload =
       geo.current.lat !== null && geo.current.lon !== null
@@ -702,7 +998,7 @@ export default function App() {
       delivery_fee,
       discount: disc,
       loyalty_points_used: ptsUsed,
-      total: Math.trunc(sub + delivery_fee - disc - ptsUsed),
+      total: Math.max(0, Math.trunc(sub + delivery_fee - disc - ptsUsed)),
       coupon_code: appliedCoupon ? appliedCoupon.code : null,
       delivery_address: fulfillmentMode === 'pickup' ? t('pickupDetails', lang) : address,
       location: locationPayload,
@@ -730,14 +1026,25 @@ export default function App() {
         body: JSON.stringify(payload)
       });
 
-      // Kill-Switch: Agar API 403 qaytarsa, xizmat to'xtatilgan
+      // Kill-Switch / cash or verification gate
       if (response.status === 403) {
-        const result: { error?: string } = await response.json();
-        tg.showPopup({
-          title: "Xizmat vaqtincha to'xtatilgan",
-          message: result.error || "Bot hozirda faol emas. Iltimos keyinroq urinib ko'ring.",
-          buttons: [{ type: 'ok', text: 'Tushunarli' }]
-        });
+        const result: { error?: string; code?: string } = await response.json();
+        if (result.code === 'CASH_PAYMENT_RESTRICTED') {
+          setCashRestricted(true);
+          if (availablePaymentMethods.click) setPaymentMethod('click');
+          else if (availablePaymentMethods.payme) setPaymentMethod('payme');
+          tg.showPopup({
+            title: t('cashRestrictedTitle', lang),
+            message: result.error || t('cashRestrictedBanner', lang),
+            buttons: [{ type: 'ok', text: t('understoodBtn', lang) }]
+          });
+        } else {
+          tg.showPopup({
+            title: t('errorTitle', lang),
+            message: result.error || t('loadFailed', lang),
+            buttons: [{ type: 'ok', text: t('understoodBtn', lang) }]
+          });
+        }
         setOrdering(false);
         return;
       }
@@ -750,7 +1057,7 @@ export default function App() {
         setOrdering(false);
         const pUrl = result.payment_url || null;
         showSuccessPage(result.order.id, result.order.points_earned || 0, pUrl);
-        showToast("Buyurtma qabul qilindi!");
+        showToast(t('orderAcceptedToast', lang));
         if (pUrl && (paymentMethod === 'click' || paymentMethod === 'payme')) {
           setTimeout(() => openPaymentUrl(pUrl), 500);
         }
@@ -761,9 +1068,9 @@ export default function App() {
     } catch (e) {
       console.error("Order error:", e);
       tg.showPopup({
-        title: "Xatolik",
-        message: (e instanceof Error && e.message) || "Buyurtma berishda xatolik yuz berdi. Iltimos qayta urinib ko'ring.",
-        buttons: [{ type: 'ok', text: 'Tushunarli' }]
+        title: t('errorTitle', lang),
+        message: (e instanceof Error && e.message) || t('loadFailed', lang),
+        buttons: [{ type: 'ok', text: t('understoodBtn', lang) }]
       });
       setOrdering(false);
     }
@@ -771,7 +1078,7 @@ export default function App() {
 
   function showSuccessPage(orderNum: string, pointsEarned = 0, initialPaymentUrl: string | null = null): void {
     setSuccessOrderNum('#' + orderNum);
-    setSuccessPoints(pointsEarned > 0 ? `+${pointsEarned} ball oldingiz` : null);
+    setSuccessPoints(pointsEarned > 0 ? t('pointsPendingSummary', lang).replace('{pts}', String(pointsEarned)) : null);
     setPage('success');
     window.scrollTo(0, 0);
     setTimeout(() => {
@@ -787,11 +1094,16 @@ export default function App() {
       if (!res.ok) return;
       const data: {
         status?: OrderStatus; error?: string;
+        fulfillment_mode?: FulfillmentMode;
+        rating?: number | null;
         payment_method?: 'cash' | 'click' | 'payme'; payment_status?: 'pending' | 'paid' | 'rejected' | 'cancelled';
         payment_receipt_url?: string | null; total?: number;
       } = await res.json();
       if (!data || data.error || !data.status) return;
       setTrackingStatus(data.status);
+      if (data.fulfillment_mode === 'pickup' || data.fulfillment_mode === 'delivery') {
+        setTrackingFulfillmentMode(data.fulfillment_mode);
+      }
       const pMethod = (data.payment_method as 'cash' | 'click' | 'payme') || 'cash';
       const pStatus = data.payment_status || 'pending';
 
@@ -802,7 +1114,7 @@ export default function App() {
           method: pMethod,
           status: pStatus,
           receiptUrl: data.payment_receipt_url || null,
-          total: data.total || prev?.total || 0,
+          total: data.total ?? prev?.total ?? 0,
           paymentUrl: pUrl,
         };
       });
@@ -814,7 +1126,7 @@ export default function App() {
 
       if (data.status === 'delivered') {
         if (trackingInterval.current) clearInterval(trackingInterval.current);
-        setShowRating(true);
+        setShowRating(data.rating === null || data.rating === undefined);
       }
       if (data.status === 'cancelled') {
         if (trackingInterval.current) clearInterval(trackingInterval.current);
@@ -829,6 +1141,7 @@ export default function App() {
     trackingPaymentUrlRef.current = initialPaymentUrl;
     setTrackingId(cleanId);
     setTrackingStatus(null);
+    setTrackingFulfillmentMode('delivery');
     setTrackingPayment(initialPaymentUrl ? {
       method: (paymentMethod as 'cash' | 'click' | 'payme') || 'cash',
       status: 'pending',
@@ -855,11 +1168,11 @@ export default function App() {
         body: JSON.stringify({ rating })
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      showToast("Bahoyingiz uchun rahmat!");
+      showToast(t('rateThanks', lang));
       setShowRating(false);
     } catch (e) {
       console.error('Rate error:', e);
-      showToast("Bahoni yuborib bo'lmadi, qayta urinib ko'ring");
+      showToast(t('rateError', lang));
     }
   }
 
@@ -891,11 +1204,14 @@ export default function App() {
         method: 'POST',
         headers: authHeaders(),
       });
-      const result: { error?: string; success?: boolean } = await response.json();
-      if (response.status === 409) throw new Error(t('cancelNotAllowed', lang));
+      const result: { error?: string; success?: boolean; cash_restricted?: boolean } = await response.json();
+      if (response.status === 409) throw new Error(result.error || t('cancelNotAllowed', lang));
       if (!response.ok || !result.success) throw new Error(result.error || t('loadFailed', lang));
+      if (result.cash_restricted) {
+        setCashRestricted(true);
+      }
       setCancelOrderId(null);
-      showToast(t('cancelSuccess', lang));
+      showToast(result.cash_restricted ? t('cashRestrictedTitle', lang) : t('cancelSuccess', lang));
       await fetchOrders();
       loadProfile();
     } catch (error) {
@@ -920,6 +1236,8 @@ export default function App() {
           total_spent?: number;
           phone_verified?: boolean;
           phone_number?: string | null;
+          cash_restricted?: boolean;
+          cash_restricted_reason?: string | null;
         } = await response.json();
         setProfile({
           points: data.loyalty_points || 0,
@@ -929,6 +1247,8 @@ export default function App() {
         setUserPoints(data.loyalty_points || 0);
         setPhoneVerified(data.phone_verified === true);
         setPhoneNumber(data.phone_verified ? data.phone_number || null : null);
+        setCashRestricted(Boolean(data.cash_restricted));
+        setCashRestrictedReason(data.cash_restricted_reason || null);
         if (data.phone_number) {
           const formatted = formatUzPhone(data.phone_number);
           setCustomerPhone(prev => prev || formatted);
@@ -961,7 +1281,7 @@ export default function App() {
     setAvatarId(id);
     tg.HapticFeedback.selectionChanged();
     setTimeout(() => setAvatarModalOpen(false), 500);
-    showToast('Avatar saqlandi');
+    showToast(t('avatarSaved', lang));
   }
 
   // FILTERED MENU
@@ -979,11 +1299,15 @@ export default function App() {
 
   const trackingSteps: OrderStatus[] = ['new', 'confirmed', 'cooking', 'delivering', 'delivered'];
   const stepLabels: Record<string, { icon: React.ReactNode; label: string; time: string }> = {
-    new: { icon: <Clock size={18} color="#fff" aria-hidden="true" />, label: 'Qabul qilindi', time: '' },
-    confirmed: { icon: <CheckCircle2 size={18} color="#fff" aria-hidden="true" />, label: 'Tasdiqlandi', time: '' },
-    cooking: { icon: <ChefHat size={18} color="#fff" aria-hidden="true" />, label: 'Tayyorlanmoqda', time: '~25 daqiqa' },
-    delivering: { icon: <Bike size={18} color="#fff" aria-hidden="true" />, label: "Yo'lda", time: '~10-15 daqiqa' },
-    delivered: { icon: <PackageCheck size={18} color="#fff" aria-hidden="true" />, label: 'Yetkazildi', time: '' }
+    new: { icon: <Clock size={18} color="#fff" aria-hidden="true" />, label: t('stepNew', lang), time: '' },
+    confirmed: { icon: <CheckCircle2 size={18} color="#fff" aria-hidden="true" />, label: t('stepConfirmed', lang), time: '' },
+    cooking: { icon: <ChefHat size={18} color="#fff" aria-hidden="true" />, label: t('stepCooking', lang), time: '~25 daqiqa' },
+    delivering: {
+      icon: trackingFulfillmentMode === 'pickup' ? <Store size={18} color="#fff" aria-hidden="true" /> : <Bike size={18} color="#fff" aria-hidden="true" />,
+      label: trackingFulfillmentMode === 'pickup' ? t('readyForPickup', lang) : t('stepDelivering', lang),
+      time: trackingFulfillmentMode === 'pickup' ? '' : '~10-15 daqiqa',
+    },
+    delivered: { icon: <PackageCheck size={18} color="#fff" aria-hidden="true" />, label: t('stepDelivered', lang), time: '' }
   };
   const currentStepIdx = trackingStatus ? trackingSteps.indexOf(trackingStatus) : -1;
   const stories = promotions.filter(promotion => promotion.kind === 'story');
@@ -1047,7 +1371,7 @@ export default function App() {
   function renderCardAction(i: MenuItem) {
     const qty = cart[i.id]?.qty || 0;
     if (!i.is_available) {
-      return <div style={{ color: 'var(--primary)', fontSize: 11, fontWeight: 900 }}>Mavjud emas</div>;
+      return <div style={{ color: 'var(--primary)', fontSize: 11, fontWeight: 900 }}>{t('unavailableShort', lang)}</div>;
     }
     if (qty === 0) {
       return <button className="btn-add" onClick={event => { event.stopPropagation(); addCart(i.id); }}>+</button>;
@@ -1402,20 +1726,28 @@ export default function App() {
                   </button>
                 )}
                 <button type="button"
-                  className={`payment-option cash-opt${paymentMethod === 'cash' ? ' active' : ''}`}
-                  onClick={() => setPaymentMethod('cash')}>
+                  disabled={!canUseCash}
+                  aria-disabled={!canUseCash}
+                  className={`payment-option cash-opt${paymentMethod === 'cash' && canUseCash ? ' active' : ''}${!canUseCash ? ' is-disabled' : ''}`}
+                  onClick={() => { if (canUseCash) setPaymentMethod('cash'); }}>
                   <span className="payment-option-check"><Check size={12} strokeWidth={3} aria-hidden="true" /></span>
                   <span className="payment-option-icon">
                     <CashLogo size={36} />
                   </span>
                   <span className="payment-option-title">{t('cash', lang)}</span>
-                  <span className="payment-option-sub">{t('cashDelivery', lang)}</span>
+                  <span className="payment-option-sub">{cashRestricted ? t('cashRestrictedSub', lang) : t('cashDelivery', lang)}</span>
                 </button>
               </div>
+              {cashRestricted && (
+                <div className="payment-restricted-alert" role="alert">
+                  <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                  <span>{cashRestrictedReason || t('cashRestrictedBanner', lang)}</span>
+                </div>
+              )}
               {(paymentMethod === 'click' || paymentMethod === 'payme') && (
                 <div style={{ marginTop: 10, padding: '10px 14px', borderRadius: 12, background: 'var(--chip-bg)', border: '1px solid var(--border)', fontSize: 12, color: 'var(--text2)', display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Zap size={14} color="var(--primary)" style={{ flexShrink: 0 }} aria-hidden="true" />
-                  <span>{paymentMethod === 'click' ? 'Click' : 'Payme'} orqali 1-click tezkor to'lov. Chek yuklash talab etilmaydi!</span>
+                  <span>{t('quickOnlineHint', lang).replace('{provider}', paymentMethod === 'click' ? 'Click' : 'Payme')}</span>
                 </div>
               )}
             </div>
@@ -1426,19 +1758,26 @@ export default function App() {
             </div>
 
             <div className="summary-card-new">
-              <div className="summary-row"><span>{t('products', lang)}</span><span>{subtotal.toLocaleString()} so'm</span></div>
-              <div className="summary-row"><span>{fulfillmentMode === 'pickup' ? t('pickup', lang) : t('deliveryFee', lang)}</span><span>{deliveryFee.toLocaleString()} so'm</span></div>
+              <div className="summary-row"><span>{t('products', lang)}</span><span>{subtotal.toLocaleString()} so&apos;m</span></div>
+              <div className="summary-row"><span>{fulfillmentMode === 'pickup' ? t('pickup', lang) : t('deliveryFee', lang)}</span><span>{deliveryFee.toLocaleString()} so&apos;m</span></div>
               {appliedCoupon && (
-                <div className="summary-row" style={{ color: 'var(--success)' }}><span>Chegirma</span><span>-{discount.toLocaleString()} so'm</span></div>
+                <div className="summary-row" style={{ color: 'var(--success)' }}><span>{t('discountLabel', lang)}</span><span>-{discount.toLocaleString()} so&apos;m</span></div>
               )}
-              {usePoints && (
-                <div className="summary-row" style={{ color: 'var(--accent)' }}><span>Ballar</span><span>-{pointsUsed.toLocaleString()} so'm</span></div>
+              {usePoints && pointsUsed > 0 && (
+                <div className="summary-row" style={{ color: 'var(--accent)' }}><span>{t('pointsLabelShort', lang)}</span><span>-{pointsUsed.toLocaleString()} so&apos;m</span></div>
               )}
               <div className="summary-total">
                 <span>{t('total', lang)}:</span>
-                <span className="total-golden">{total.toLocaleString()} so'm</span>
+                <span className="total-golden">{total.toLocaleString()} so&apos;m</span>
               </div>
             </div>
+
+            {deliveryZoneError && (
+              <div className="payment-restricted-alert" role="alert" style={{ marginBottom: 12 }}>
+                <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+                <span>{deliveryZoneError}</span>
+              </div>
+            )}
 
             <button className="btn-order" onClick={placeOrder} disabled={orderDisabled}>{ordering ? t('sending', lang) : t('placeOrder', lang)}</button>
           </div>
@@ -1607,24 +1946,24 @@ export default function App() {
           <div style={{ width: 92, height: 92, borderRadius: '50%', background: 'linear-gradient(135deg, #16794B, #22A06B)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: 24, animation: 'successPop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275)' }}>
             <CheckCircle2 size={44} color="#FFFFFF" aria-hidden="true" />
           </div>
-          <h2 style={{ fontSize: 24, fontWeight: 800, color: 'var(--text)', marginBottom: 8 }}>Buyurtma qabul qilindi!</h2>
-          <p style={{ color: 'var(--text2)', fontSize: 15, marginBottom: 20 }}>Tez orada tayyorlab yetkazamiz</p>
+          <h2 style={{ fontSize: 24, fontWeight: 800, color: 'var(--text)', marginBottom: 8 }}>{t('successTitle', lang)}</h2>
+          <p style={{ color: 'var(--text2)', fontSize: 15, marginBottom: 20 }}>{t('successSub', lang)}</p>
           <div style={{ background: 'var(--gradient)', borderRadius: 50, padding: '10px 28px', fontSize: 22, fontWeight: 800, color: '#fff', marginBottom: 16 }}>{successOrderNum}</div>
           <div style={{ background: 'var(--card-bg)', borderRadius: 12, padding: '12px 24px', marginBottom: 24, border: '1px solid var(--border)', display: 'inline-flex', alignItems: 'center', gap: 10 }}>
             <Clock size={20} color="var(--primary)" aria-hidden="true" />
-            <span style={{ color: 'var(--text)', fontSize: 15, fontWeight: 700 }}>30-45 daqiqa</span>
+            <span style={{ color: 'var(--text)', fontSize: 15, fontWeight: 700 }}>{t('etaEstimate', lang)}</span>
           </div>
           <div style={{ color: 'var(--accent-text)', fontSize: 14, fontWeight: 700, marginBottom: 28, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Gift size={16} aria-hidden="true" />
-            <span>{successPoints || 'Ballar hisoblanmoqda...'}</span>
+            <span>{successPoints || t('pointsCalculating', lang)}</span>
           </div>
           <button onClick={() => nav('orders')} style={{ width: '100%', padding: 16, borderRadius: 16, border: 'none', background: 'var(--gradient)', color: '#fff', fontSize: 16, fontWeight: 800, marginBottom: 12, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Package size={18} aria-hidden="true" />
-            <span>Buyurtmamni ko&apos;rish</span>
+            <span>{t('viewMyOrders', lang)}</span>
           </button>
           <button onClick={() => nav('menu')} style={{ width: '100%', padding: 16, borderRadius: 16, background: 'var(--card-bg)', color: 'var(--text)', border: '1px solid var(--border)', fontSize: 16, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Home size={18} aria-hidden="true" />
-            <span>Bosh sahifaga qaytish</span>
+            <span>{t('backToHome', lang)}</span>
           </button>
         </div>
       )}
@@ -1633,70 +1972,87 @@ export default function App() {
       {page === 'tracking' && (
         <div id="page-tracking" className="page tracking-page active">
           <div className="tracking-header">
-            <button type="button" className="tracking-back-button" aria-label="Buyurtmalarga qaytish" onClick={() => nav('orders')}>
+            <button type="button" className="tracking-back-button" aria-label={t('ordersTitle', lang)} onClick={() => nav('orders')}>
               <ArrowLeft size={18} aria-hidden="true" />
             </button>
-            <h2 className="tracking-title">Buyurtma holati</h2>
+            <h2 className="tracking-title">{t('trackingTitle', lang)}</h2>
           </div>
 
           <div className="card" style={{ borderRadius: 16, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
-            <div style={{ color: 'var(--text2)', fontSize: 13 }}>Buyurtma raqami</div>
+            <div style={{ color: 'var(--text2)', fontSize: 13 }}>{t('orderNumberLabel', lang)}</div>
             <div style={{ color: 'var(--primary)', fontSize: 22, fontWeight: 800 }}>#{trackingId}</div>
-            <div>{trackingStatus === 'cancelled' && <span style={{ color: '#D9262C', fontWeight: 700 }}>Bekor qilindi</span>}</div>
+            <div>{trackingStatus === 'cancelled' && <span style={{ color: '#D9262C', fontWeight: 700 }}>{t('statusCancelled', lang)}</span>}</div>
           </div>
 
-          {trackingPayment && trackingStatus !== 'cancelled' && (
+          {trackingPayment && (trackingStatus !== 'cancelled' || trackingPayment.status === 'cancelled' || trackingPayment.status === 'rejected') && (
             <div className="card" style={{ borderRadius: 16, padding: 16, marginBottom: 16, border: '1px solid var(--border)' }}>
               <div style={{ color: 'var(--text2)', fontSize: 13, marginBottom: 6, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <CreditCard size={14} aria-hidden="true" />
-                <span>To&apos;lov</span>
+                <span>{t('paymentLabel', lang)}</span>
               </div>
               {trackingPayment.method === 'cash' ? (
                 <div style={{ color: 'var(--text)', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Banknote size={18} color="var(--success)" aria-hidden="true" />
-                  <span>Naqd pul — {trackingPayment.total.toLocaleString()} so&apos;m yetkazilganda kuryerga beriladi</span>
+                  <span>{t('cashTrackingNote', lang).replace('{total}', trackingPayment.total.toLocaleString())}</span>
                 </div>
               ) : trackingPayment.status === 'paid' ? (
                 <div className="payment-status-box paid">
                   <div style={{ color: '#16794B', fontWeight: 800, fontSize: 16, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <CheckCircle2 size={18} aria-hidden="true" />
-                    <span>To&apos;lov qabul qilindi {trackingPayment.method === 'click' ? '(Click)' : trackingPayment.method === 'payme' ? '(Payme)' : ''}</span>
+                    <span>{t('paidLabel', lang)} {trackingPayment.method === 'click' ? '(Click)' : trackingPayment.method === 'payme' ? '(Payme)' : ''}</span>
                   </div>
                   <div style={{ color: 'var(--text2)', fontSize: 12, marginTop: 4 }}>
-                    To&apos;langan summa: {trackingPayment.total.toLocaleString()} so&apos;m
+                    {t('paidAmountLabel', lang)}: {trackingPayment.total.toLocaleString()} so&apos;m
+                  </div>
+                </div>
+              ) : trackingPayment.status === 'rejected' || trackingPayment.status === 'cancelled' ? (
+                <div className={`payment-status-box ${trackingPayment.status}`}>
+                  <div style={{ color: '#D9262C', fontWeight: 800, fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <AlertTriangle size={18} aria-hidden="true" />
+                    <span>{trackingPayment.status === 'rejected' ? t('paymentRejectedTitle', lang) : t('paymentCancelledTitle', lang)}</span>
+                  </div>
+                  <div style={{ color: 'var(--text2)', fontSize: 12, marginTop: 6 }}>
+                    {t('paymentRejectedSub', lang)}
                   </div>
                 </div>
               ) : (
                 <div className="payment-status-box pending">
                   <div style={{ color: '#FFB800', fontWeight: 800, fontSize: 15, marginBottom: 6 }}>
                     <span className="payment-pulse"></span>
-                    {trackingPayment.method === 'click' ? 'Click' : 'Payme'} orqali to'lov kutilmoqda
+                    {t('paymentPendingTitle', lang).replace('{provider}', trackingPayment.method === 'click' ? 'Click' : 'Payme')}
                   </div>
                   <div style={{ color: '#fff', fontSize: 14, fontWeight: 700, marginBottom: 8 }}>
-                    Jami summa: {trackingPayment.total.toLocaleString()} so'm
+                    {t('totalAmountLabel', lang)}: {trackingPayment.total.toLocaleString()} so&apos;m
                   </div>
                   <p style={{ color: 'var(--text2)', fontSize: 12, marginBottom: 8 }}>
-                    To'lovni amalga oshirish uchun quyidagi tugmani bosing:
+                    {t('pressToPay', lang)}
                   </p>
                   <button
                     type="button"
+                    disabled={payingNow}
                     className={`payment-cta-button ${trackingPayment.method === 'click' ? 'click-btn' : 'payme-btn'}`}
                     onClick={() => {
+                      if (payingNow) return;
                       if (trackingPayment.paymentUrl) {
                         openPaymentUrl(trackingPayment.paymentUrl);
                       } else {
-                        void fetchPaymentLink(trackingId || '', trackingPayment.method);
+                        void fetchPaymentLink(trackingId || '', trackingPayment.method, true);
                       }
                     }}>
-                    {trackingPayment.method === 'click' ? (
+                    {payingNow ? (
+                      <>
+                        <Loader2 size={18} aria-hidden="true" />
+                        <span>{t('loadingLink', lang)}</span>
+                      </>
+                    ) : trackingPayment.method === 'click' ? (
                       <>
                         <ClickLogo size={24} />
-                        <span>Click orqali to‘lash</span>
+                        <span>{t('payWithProvider', lang).replace('{provider}', 'Click')}</span>
                       </>
                     ) : (
                       <>
                         <PaymeLogo size={24} />
-                        <span>Payme orqali to‘lash</span>
+                        <span>{t('payWithProvider', lang).replace('{provider}', 'Payme')}</span>
                       </>
                     )}
                   </button>
@@ -1735,10 +2091,10 @@ export default function App() {
 
           {showRating && (
             <div className="card" style={{ borderRadius: 16, padding: 16, textAlign: 'center', border: '1px solid var(--border)' }}>
-              <div style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 12 }}>Xizmatni baholang</div>
+              <div style={{ color: 'var(--text)', fontWeight: 700, marginBottom: 12 }}>{t('rateService', lang)}</div>
               <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
                 {[1, 2, 3, 4, 5].map(r => (
-                  <button key={r} onClick={() => rateOrder(r)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#F4A900', padding: 4 }} aria-label={`${r} yulduz`}>
+                  <button key={r} onClick={() => rateOrder(r)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#F4A900', padding: 4 }} aria-label={`${r}`}>
                     <Star size={28} fill="#F4A900" aria-hidden="true" />
                   </button>
                 ))}
@@ -1749,7 +2105,7 @@ export default function App() {
           <button onClick={() => nav('menu')}
             style={{ width: '100%', padding: 14, borderRadius: 14, background: 'var(--card-bg)', color: 'var(--text)', fontSize: 15, fontWeight: 700, cursor: 'pointer', border: '1px solid var(--border)', marginTop: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
             <Home size={18} aria-hidden="true" />
-            <span>Bosh sahifaga qaytish</span>
+            <span>{t('backToHome', lang)}</span>
           </button>
         </div>
       )}
@@ -1802,6 +2158,9 @@ export default function App() {
             onClick={event => event.stopPropagation()}>
             <h2 id="cancel-confirm-title">{t('confirmCancelTitle', lang)}</h2>
             <p>{t('confirmCancelBody', lang)}</p>
+            {Array.isArray(orders) && orders.find(o => o.id === cancelOrderId)?.payment_method === 'cash' && (
+              <p style={{ color: '#ffb800', fontSize: 13, marginTop: 8 }}>{t('confirmCancelCashWarning', lang)}</p>
+            )}
             <div>
               <button type="button" className="cancel-keep-button" disabled={!!cancellingOrderId} onClick={() => setCancelOrderId(null)}>
                 {t('keepOrder', lang)}
@@ -1883,10 +2242,10 @@ export default function App() {
         <div className="cart-bar" onClick={() => nav('cart')}>
           <div className="cart-bar-left" style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
             <ShoppingBag size={18} aria-hidden="true" />
-            <span>{cartCount} ta mahsulot</span>
+            <span>{cartCount} {t('cartProductsCount', lang)}</span>
           </div>
-          <div className="cart-bar-mid">Savatchani ko'rish</div>
-          <div className="cart-bar-right">{cartTotal.toLocaleString()} so'm</div>
+          <div className="cart-bar-mid">{t('viewCartBar', lang)}</div>
+          <div className="cart-bar-right">{cartTotal.toLocaleString()} so&apos;m</div>
         </div>
       )}
 
@@ -1916,7 +2275,7 @@ export default function App() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
               <h3 style={{ color: 'var(--text)', fontSize: 18, fontWeight: 800, margin: 0, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                 <Sparkles size={18} color="var(--primary)" aria-hidden="true" />
-                <span>Avatar tanlang</span>
+                <span>{t('avatarModalTitle', lang)}</span>
               </h3>
               <button onClick={() => setAvatarModalOpen(false)} style={{ background: 'var(--chip-bg)', border: '1px solid var(--border)', color: 'var(--text)', width: 34, height: 34, borderRadius: 10, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Yopish">
                 <X size={16} aria-hidden="true" />

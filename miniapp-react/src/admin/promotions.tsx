@@ -279,9 +279,18 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
           </div>
 
           <label className="promo-field">
-            <span>Rasm <small>JPG, PNG yoki WEBP · 12 MB gacha</small></span>
+            <span>Rasm <small>JPG, PNG yoki WEBP · 10 MB gacha</small></span>
             <input className="promo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
-              onChange={e => setImageFile(e.target.files?.[0] || null)} />
+              onChange={e => {
+                const f = e.target.files?.[0] || null;
+                if (f && f.size > 10 * 1024 * 1024) {
+                  ctx.showToast("Rasm hajmi 10 MB dan kichik bo'lishi kerak", 'error');
+                  e.target.value = '';
+                  setImageFile(null);
+                  return;
+                }
+                setImageFile(f);
+              }} />
           </label>
           {(previewUrl || draft.image_url) && (
             <div className={`promo-image-preview ${draft.kind}`} style={{ backgroundImage: `url("${previewUrl || draft.image_url}")` }}>

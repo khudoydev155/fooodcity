@@ -113,6 +113,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
   const isMenu = pathname.startsWith(`/${locale}/menu`);
   const isPromos = pathname.startsWith(`/${locale}/promos`);
   const isBranches = pathname.startsWith(`/${locale}/branches`);
+  const isOrders = pathname.startsWith(`/${locale}/orders`);
   const isCart = pathname.startsWith(`/${locale}/cart`);
   const isCheckout = pathname.startsWith(`/${locale}/checkout`);
 
@@ -187,6 +188,17 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                 }`}
               >
                 {t.nav.branches}
+              </Link>
+              <Link
+                href={`/${locale}/orders`}
+                aria-current={isOrders ? 'page' : undefined}
+                className={`rounded-xl px-3.5 py-2 text-sm font-extrabold transition-all duration-150 ${
+                  isOrders
+                    ? 'bg-[var(--primary)]/12 text-[var(--primary-text)] shadow-2xs'
+                    : 'text-[var(--text2)] hover:bg-[var(--chip-bg)] hover:text-[var(--text)]'
+                }`}
+              >
+                {t.nav.orders}
               </Link>
             </nav>
           </div>
@@ -334,6 +346,18 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                   }`}
                 >
                   {t.nav.branches}
+                </Link>
+                <Link
+                  href={`/${locale}/orders`}
+                  tabIndex={mobileMenuOpen ? 0 : -1}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`rounded-xl px-3.5 py-2.5 text-sm font-bold transition-colors ${
+                    isOrders
+                      ? 'bg-[var(--primary)]/12 text-[var(--primary-text)]'
+                      : 'text-[var(--text)] hover:bg-[var(--chip-bg)]'
+                  }`}
+                >
+                  {t.nav.orders}
                 </Link>
                 <Link
                   href={`/${locale}/cart`}

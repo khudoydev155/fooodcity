@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { TelegramWebApp } from '../telegram.d';
 import type { Lang, MenuItem } from './types';
 
@@ -37,17 +37,12 @@ try {
   console.error("TG Init error:", e);
 }
 
-// ENV & SUPABASE
-const SUPABASE_URL =
-  import.meta.env.VITE_SUPABASE_URL ||
-  (import.meta.env.DEV
-    ? (typeof window !== 'undefined' ? `${window.location.origin}/supabase-proxy` : 'http://localhost:5173/supabase-proxy')
-    : 'https://jciuzrttciqmmnweglpd.supabase.co');
-const SUPABASE_KEY =
-  import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpjaXV6cnR0Y2lxbW1ud2VnbHBkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzgzMzUyMjgsImV4cCI6MjA5MzkxMTIyOH0.sBu-06SdGf28Py9FdJaRw1xd2OjaRrk7NGcFPe2gwGU';
+// ENV & SUPABASE (optional Realtime client; no hardcoded project URLs or JWTs in bundle)
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+const SUPABASE_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
-export const supabaseClient = createClient(SUPABASE_URL, SUPABASE_KEY);
+export const supabaseClient: SupabaseClient | null =
+  SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
 
 export const user = tg.initDataUnsafe?.user || { id: 111111, first_name: "Mijoz", language_code: "uz" };
 

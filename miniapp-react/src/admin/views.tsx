@@ -172,6 +172,7 @@ const PAYMENT_STATUS_UI: Record<string, { label: string; color: string }> = {
   pending: { label: 'Kutilmoqda', color: '#F59E0B' },
   paid: { label: "To'langan", color: '#10B981' },
   rejected: { label: 'Rad etilgan', color: '#EF4444' },
+  cancelled: { label: 'Bekor qilingan', color: '#EF4444' },
 };
 
 function PaymentBox({ order, onConfirm }: {
@@ -247,10 +248,15 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
   const items = order.items || [];
-  const subtotal = items.reduce((s, i) => s + ((i.price || 0) * (i.qty || 1)), 0);
-  const deliveryFee = order.delivery_fee || 0;
-  const discount = order.discount || 0;
-  const total = order.total || (subtotal + deliveryFee - discount);
+  const subtotal = items.reduce((s, i) => s + ((i.price ?? 0) * (i.qty ?? 1)), 0);
+  const deliveryFee = order.delivery_fee ?? 0;
+  const discount = order.discount ?? 0;
+  const pointsDiscount = order.loyalty_points_used ?? 0;
+  const total = order.total ?? Math.max(0, subtotal + deliveryFee - discount - pointsDiscount);
+  const isPickup = order.fulfillment_mode === 'pickup'
+    || Boolean(order.delivery_address && ['olib ketish', 'pickup'].includes(order.delivery_address.trim().toLowerCase()));
+  const displayName = order.customer_name || order.users?.full_name || "Noma'lum";
+  const displayPhone = order.customer_phone || order.users?.phone;
 
   const btnStyle = (bg: string, full?: boolean): React.CSSProperties => ({
     flex: full ? undefined : 1, width: full ? '100%' : undefined, padding: 10,
@@ -272,12 +278,18 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
       </div>
 
       <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.05)', margin: '0 -1.5rem' }}>
-        <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>MIJOZ MA'LUMOTLARI</div>
-        <div style={{ fontWeight: 700, fontSize: 15 }}>{order.users?.full_name || "Noma'lum"}</div>
+        <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>MIJOZ MA&apos;LUMOTLARI</div>
+        <div style={{ fontWeight: 700, fontSize: 15 }}>{displayName}</div>
         <div style={{ color: '#FFB800', fontSize: 13 }}>{order.users?.username ? '@' + order.users.username : '-'}</div>
+        {displayPhone && (
+          <div style={{ color: '#CBD5E1', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Phone size={14} aria-hidden="true" />
+            <a href={`tel:${displayPhone}`} style={{ color: '#93C5FD', textDecoration: 'none' }}>{displayPhone}</a>
+          </div>
+        )}
         <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
           <MapPin size={14} aria-hidden="true" />
-          <span>{order.delivery_address || "Manzil ko'rsatilmagan"}</span>
+          <span>{isPickup ? 'Olib ketish (Filial)' : (order.delivery_address || "Manzil ko'rsatilmagan")}</span>
         </div>
         {order.note ? (
           <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -289,7 +301,9 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
 
       <PaymentBox order={order} onConfirm={onConfirmPayment} onReject={onRejectPayment} />
 
-      <CourierAssignBox order={order} onAssign={(courierId) => onAssignCourier(order.id, courierId)} />
+      {!isPickup && (
+        <CourierAssignBox order={order} onAssign={(courierId) => onAssignCourier(order.id, courierId)} />
+      )}
 
       <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.05)', margin: '0 -1.5rem' }}>
         <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>BUYURTMA TARKIBI</div>
@@ -299,33 +313,38 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
               <UtensilsCrossed size={16} color="#94A3B8" aria-hidden="true" />
               <div>
                 <div style={{ fontWeight: 600, fontSize: 14 }}>{item.name_uz || item.name_ru || item.name || 'Taom'}</div>
-                <div style={{ color: '#888', fontSize: 12 }}>{(item.price || 0).toLocaleString()} so'm × {item.qty || 1}</div>
+                <div style={{ color: '#888', fontSize: 12 }}>{(item.price || 0).toLocaleString()} so&apos;m × {item.qty || 1}</div>
               </div>
             </div>
-            <div style={{ fontWeight: 700, color: '#FFB800' }}>{((item.price || 0) * (item.qty || 1)).toLocaleString()} so'm</div>
+            <div style={{ fontWeight: 700, color: '#FFB800' }}>{((item.price || 0) * (item.qty || 1)).toLocaleString()} so&apos;m</div>
           </div>
         ))}
       </div>
 
       <div style={{ padding: 16, borderBottom: '1px solid rgba(255,255,255,0.05)', margin: '0 -1.5rem' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: 14, marginBottom: 6 }}>
-          <span>Mahsulotlar:</span><span>{subtotal.toLocaleString()} so'm</span>
+          <span>Mahsulotlar:</span><span>{subtotal.toLocaleString()} so&apos;m</span>
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', color: '#aaa', fontSize: 14, marginBottom: 6 }}>
-          <span>Yetkazib berish:</span><span>{deliveryFee.toLocaleString()} so'm</span>
+          <span>Yetkazib berish:</span><span>{deliveryFee.toLocaleString()} so&apos;m</span>
         </div>
         {discount > 0 && (
           <div style={{ display: 'flex', justifyContent: 'space-between', color: '#00C853', fontSize: 14, marginBottom: 6 }}>
-            <span>Chegirma:</span><span>-{discount.toLocaleString()} so'm</span>
+            <span>Kupon chegirmasi:</span><span>-{discount.toLocaleString()} so&apos;m</span>
+          </div>
+        )}
+        {pointsDiscount > 0 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', color: '#F59E0B', fontSize: 14, marginBottom: 6 }}>
+            <span>Ballar chegirmasi:</span><span>-{pointsDiscount.toLocaleString()} so&apos;m</span>
           </div>
         )}
         <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 17, marginTop: 8, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-          <span>JAMI:</span><span style={{ color: '#FFB800' }}>{total.toLocaleString()} so'm</span>
+          <span>JAMI:</span><span style={{ color: '#FFB800' }}>{total.toLocaleString()} so&apos;m</span>
         </div>
       </div>
 
       <div style={{ padding: 16, margin: '0 -1.5rem -1.5rem -1.5rem' }}>
-        <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 10 }}>STATUS O'ZGARTIRISH</div>
+        <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 10 }}>STATUS O&apos;ZGARTIRISH</div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
           {status === 'new' && (
             <>
@@ -347,14 +366,14 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
           )}
           {status === 'cooking' && (
             <button onClick={() => onStatusUpdate(order.id, 'delivering')} style={{ ...btnStyle('#2196F3', true), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-              <Bike size={15} aria-hidden="true" />
-              <span>Yo&apos;lga chiqdi</span>
+              {isPickup ? <CheckCircle2 size={15} aria-hidden="true" /> : <Bike size={15} aria-hidden="true" />}
+              <span>{isPickup ? 'Olib ketishga tayyor' : "Yo'lga chiqdi"}</span>
             </button>
           )}
           {status === 'delivering' && (
             <button onClick={() => onStatusUpdate(order.id, 'delivered')} style={{ ...btnStyle('#00C853', true), display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
               <CheckCircle2 size={15} aria-hidden="true" />
-              <span>Yetkazildi</span>
+              <span>{isPickup ? 'Mijoz olib ketdi' : 'Yetkazildi'}</span>
             </button>
           )}
         </div>
@@ -620,31 +639,50 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
   async function downloadExcel(): Promise<void> {
     try {
       showToast('Yuklanmoqda...', 'info');
-      let q = '?limit=1000';
-      q += dateQuery('&');
-      const orders = await apiGet<AdminOrder[]>(`/api/admin/orders${q}`);
-      if (!orders || orders.length === 0) { showToast("Eksport qilish uchun ma'lumot yo'q!", 'error'); return; }
+      const orders: AdminOrder[] = [];
+      const PAGE = 200;
+      const MAX_EXPORT = 10000;
+      let offset = 0;
+      let capped = false;
+      while (offset < MAX_EXPORT) {
+        const q = `?limit=${PAGE}&offset=${offset}${dateQuery('&')}`;
+        const chunk = await apiGet<AdminOrder[]>(`/api/admin/orders${q}`);
+        if (!Array.isArray(chunk) || chunk.length === 0) break;
+        orders.push(...chunk);
+        if (chunk.length < PAGE) break;
+        offset += chunk.length;
+      }
+      if (orders.length >= MAX_EXPORT) {
+        capped = true;
+      }
+      if (orders.length === 0) { showToast("Eksport qilish uchun ma'lumot yo'q!", 'error'); return; }
 
       const excelData = orders.map(o => {
         const itemsStr = (o.items || []).map(i => `${i.name_uz} (x${i.qty})`).join(', ');
         return {
           "Buyurtma ID": o.id,
           "Sana": new Date(o.created_at).toLocaleString('uz-UZ'),
-          "Mijoz Ismi": o.users?.full_name || o.users?.username || "Telegram Foydalanuvchisi",
+          "Mijoz Ismi": o.customer_name || o.users?.full_name || o.users?.username || "Telegram Foydalanuvchisi",
+          "Telefon": o.customer_phone || o.users?.phone || "",
           "Manzil": o.delivery_address || "",
           "Tarkibi": itemsStr,
-          "Jami Summa": o.total,
+          "Jami Summa": o.total ?? 0,
+          "To'lov holati": o.payment_status || "",
           "Status": o.status
         };
       });
 
       const XLSX = await import('xlsx');
       const ws = XLSX.utils.json_to_sheet(excelData);
-      ws['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 15 }];
+      ws['!cols'] = [{ wch: 15 }, { wch: 20 }, { wch: 25 }, { wch: 16 }, { wch: 25 }, { wch: 40 }, { wch: 15 }, { wch: 14 }, { wch: 15 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Buyurtmalar');
       XLSX.writeFile(wb, `GUSTO_Hisobot_${new Date().toISOString().split('T')[0]}.xlsx`);
-      showToast('Muvaffaqiyatli yuklandi!', 'success');
+      if (capped) {
+        showToast("Eksport 10 000 ta buyurtma bilan cheklandi — aniqroq sana tanlang.", 'info');
+      } else {
+        showToast(`Muvaffaqiyatli yuklandi (${orders.length} ta)!`, 'success');
+      }
     } catch (e) {
       console.error(e);
       showToast('Xatolik yuz berdi', 'error');
@@ -921,11 +959,19 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
     const requestId = ++ordersRequestId.current;
     try {
       const limit = page * PAGE_SIZE;
-      const data = await apiGet<AdminOrder[]>(`/api/admin/orders?status=${encodeURIComponent(status)}&search=${encodeURIComponent(debouncedQuery)}&limit=${limit}`);
+      const [data, countResp] = await Promise.all([
+        apiGet<AdminOrder[]>(`/api/admin/orders?status=${encodeURIComponent(status)}&search=${encodeURIComponent(debouncedQuery)}&limit=${limit}`),
+        apiGet<{ total?: number; by_status?: Record<string, number> }>(`/api/admin/orders/counts?search=${encodeURIComponent(debouncedQuery)}`).catch(() => null),
+      ]);
       if (requestId !== ordersRequestId.current) return;
       if (!Array.isArray(data)) throw new Error("Buyurtmalar noto'g'ri formatda keldi");
       setOrders(data);
-      if (!status && !debouncedQuery.trim()) {
+      if (countResp && countResp.by_status) {
+        setCachedCounts({
+          total: Number(countResp.total ?? 0),
+          byStatus: countResp.by_status,
+        });
+      } else if (!status && !debouncedQuery.trim()) {
         const byStatus = data.reduce<Record<string, number>>((acc, o) => {
           acc[o.status] = (acc[o.status] || 0) + 1;
           return acc;
@@ -1074,7 +1120,8 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
             const customerName = order.users?.full_name || order.users?.username || "Noma'lum mijoz";
             const statusInfo = ORDER_STATUS_MAP[order.status] || { label: order.status, color: '#A8B4C9' };
             const address = order.delivery_address?.trim();
-            const isPickup = Boolean(address && ['olib ketish', 'pickup'].includes(address.toLowerCase()));
+            const isPickup = order.fulfillment_mode === 'pickup'
+              || Boolean(address && ['olib ketish', 'pickup'].includes(address.toLowerCase()));
             const coordinates = order.location;
             const latitude = coordinates?.lat ?? coordinates?.latitude;
             const longitude = coordinates?.lon ?? coordinates?.longitude;
@@ -1199,15 +1246,22 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                     </button>
                   )}
                   {order.status === 'cooking' && (
-                    <button type="button" className="btn-quick-action btn-courier" onClick={() => showOrderDetail(order.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Bike size={14} aria-hidden="true" />
-                      <span>Kuryer biriktirish</span>
-                    </button>
+                    isPickup ? (
+                      <button type="button" className="btn-quick-action btn-courier" onClick={e => handleQuickStatus(order.id, 'delivering', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <CheckCircle2 size={14} aria-hidden="true" />
+                        <span>Olib ketishga tayyor</span>
+                      </button>
+                    ) : (
+                      <button type="button" className="btn-quick-action btn-courier" onClick={() => showOrderDetail(order.id)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <Bike size={14} aria-hidden="true" />
+                        <span>Kuryer biriktirish</span>
+                      </button>
+                    )
                   )}
                   {order.status === 'delivering' && (
                     <button type="button" className="btn-quick-action btn-delivered" onClick={e => handleQuickStatus(order.id, 'delivered', e)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       <CheckCircle2 size={14} aria-hidden="true" />
-                      <span>Yetkazildi</span>
+                      <span>{isPickup ? 'Olib ketildi' : 'Yetkazildi'}</span>
                     </button>
                   )}
                   <button type="button" className="btn-quick-action btn-details" onClick={() => showOrderDetail(order.id)}>
@@ -1241,6 +1295,8 @@ interface MenuFormState {
   price: string;
   emoji: string;
   badge: string;
+  sort_order: string;
+  is_available: boolean;
 }
 
 function MenuFormBody({ item, saveRef, ctx, reload }: {
@@ -1262,11 +1318,14 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
     description_en: item?.description_en || '',
     price: item?.price != null ? String(item.price) : '',
     emoji: item?.emoji || '',
-    badge: item?.badge || ''
+    badge: item?.badge || '',
+    sort_order: String(item?.sort_order ?? 99),
+    is_available: Boolean(item?.is_available ?? true),
   });
   const [imgTab, setImgTab] = useState<'url' | 'file'>('url');
   const [imageUrl, setImageUrl] = useState(item?.image_url || '');
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imageCleared, setImageCleared] = useState(false);
   const [previewSrc, setPreviewSrc] = useState<string | null>(item?.image_url || null);
   const fileInput = useRef<HTMLInputElement | null>(null);
   const dropZone = useRef<HTMLDivElement | null>(null);
@@ -1289,8 +1348,8 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
 
   function handleImageFile(file: File | undefined): void {
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      showToast("Rasm 5MB dan kichik bo'lishi kerak", 'error');
+    if (file.size > 10 * 1024 * 1024) {
+      showToast("Rasm 10MB dan kichik bo'lishi kerak", 'error');
       return;
     }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
@@ -1298,6 +1357,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
       return;
     }
     setImageFile(file);
+    setImageCleared(false);
     setImageUrl('');
     const reader = new FileReader();
     reader.onload = (e) => setPreviewSrc(e.target?.result as string);
@@ -1308,6 +1368,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
   function clearImage(): void {
     setImageFile(null);
     setImageUrl('');
+    setImageCleared(true);
     setPreviewSrc(null);
     if (fileInput.current) fileInput.current.value = '';
   }
@@ -1328,23 +1389,36 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
 
   // modal footer'dagi Saqlash tugmasi uchun handler ro'yxatga olinadi
   saveRef.current = async () => {
-    const price = parseInt(form.price);
-    if (!form.name_uz || isNaN(price)) { showToast("Ma'lumotlarni to'liq kiriting!", 'error'); return; }
+    const price = parseInt(form.price, 10);
+    if (!form.name_uz || isNaN(price) || !form.category_id) {
+      showToast("Ma'lumotlarni to'liq kiriting!", 'error');
+      return;
+    }
+    const sortOrderParsed = parseInt(form.sort_order, 10);
+    const sortOrder = isNaN(sortOrderParsed) ? (item?.sort_order ?? 99) : Math.max(0, sortOrderParsed);
 
     // URL tab orqali kiritilgan rasm (fayl emas) — to'g'ridan-to'g'ri saqlanadi.
     // Fayl tab orqali tanlangan rasm esa item saqlangandan KEYIN alohida yuklanadi.
     let baseImageUrl: string | null = null;
-    if (!imageFile && imageUrl) {
+    if (!imageFile && imageUrl.trim()) {
       baseImageUrl = imageUrl.trim();
-    } else if (!imageFile && isEdit && item) {
+    } else if (!imageFile && !imageCleared && isEdit && item) {
       baseImageUrl = item.image_url || null;
     }
 
     const data = {
-      ...form,
+      category_id: form.category_id,
+      name_uz: form.name_uz,
+      name_ru: form.name_ru,
+      name_en: form.name_en,
+      description_uz: form.description_uz,
+      description_ru: form.description_ru,
+      description_en: form.description_en,
+      emoji: form.emoji,
+      badge: form.badge,
       price,
-      is_available: true,
-      sort_order: 99,
+      is_available: form.is_available,
+      sort_order: sortOrder,
       image_url: baseImageUrl
     };
 
@@ -1409,6 +1483,20 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
           </select>
         </div>
       </div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', alignItems: 'center' }}>
+        <div className="form-group" style={{ marginBottom: 0 }}>
+          <label>Tartib raqami (Sort order)</label>
+          <input type="number" min={0} className="form-input" value={form.sort_order} onChange={setField('sort_order')} />
+        </div>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 18 }}>
+          <input
+            type="checkbox"
+            checked={form.is_available}
+            onChange={e => setForm(f => ({ ...f, is_available: e.target.checked }))}
+          />
+          <span style={{ fontWeight: 700, fontSize: 13 }}>Sotuvda mavjud</span>
+        </label>
+      </div>
       {/* Image Section */}
       <div style={{ marginBottom: 16 }}>
         <label style={{ color: '#aaa', fontSize: 12, textTransform: 'uppercase', display: 'block', marginBottom: 8 }}>TAOM RASMI</label>
@@ -1427,7 +1515,13 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
         {imgTab === 'url' && (
           <div>
             <input type="url" className="form-input" placeholder="https://example.com/image.jpg"
-              value={imageUrl} onChange={e => setImageUrl(e.target.value)} />
+              value={imageUrl} onChange={e => {
+                const next = e.target.value;
+                setImageUrl(next);
+                setImageFile(null);
+                setImageCleared(!next.trim());
+                setPreviewSrc(next.trim() || null);
+              }} />
           </div>
         )}
 
@@ -1441,7 +1535,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
             <div style={{ marginBottom: 8, display: 'flex', justifyContent: 'center', color: '#FF7B80' }}><Camera size={28} aria-hidden="true" /></div>
             <div style={{ color: '#FAF6F0', fontSize: 14 }}>Rasmni shu yerga tashlang</div>
             <div style={{ color: '#888', fontSize: 12, marginTop: 4 }}>yoki bosib tanlang</div>
-            <div style={{ color: '#888', fontSize: 11, marginTop: 4 }}>JPG, PNG, WEBP — max 5MB</div>
+            <div style={{ color: '#888', fontSize: 11, marginTop: 4 }}>JPG, PNG, WEBP — max 10MB</div>
           </div>
         )}
         <input type="file" ref={fileInput} accept="image/*" style={{ display: 'none' }}
@@ -1683,6 +1777,21 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
     } catch (err) { showToast('Xatolik yuz berdi', 'error'); }
   }
 
+  async function toggleCashRestriction(id: number, restricted: boolean): Promise<void> {
+    try {
+      await apiPost(`/api/admin/users/${id}/cash-restriction`, {
+        restricted,
+        reason: restricted ? "Admin tomonidan naqd to'lov cheklandi" : null,
+      });
+      showToast(restricted ? "Naqd to'lov cheklandi" : "Naqd to'lov ruxsati tiklandi");
+      loadUsers();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    }
+  }
+
+  const isSuperAdmin = ctx.adminRole === 'superadmin';
+
   return (
     <>
       <div className="page-header-container">
@@ -1786,17 +1895,39 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
                   {new Date(u.created_at).toLocaleDateString('uz-UZ')}
                 </td>
                 <td>
-                  <span className={`badge ${u.is_blocked ? 'badge-cancelled' : 'badge-delivered'}`}>
-                    {u.is_blocked ? 'Bloklangan' : 'Faol'}
-                  </span>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                    <span className={`badge ${u.is_blocked ? 'badge-cancelled' : 'badge-delivered'}`}>
+                      {u.is_blocked ? 'Bloklangan' : 'Faol'}
+                    </span>
+                    {u.cash_payment_restricted && (
+                      <span
+                        className="badge badge-cooking"
+                        title={u.cash_restricted_reason || "Naqd to'lov cheklangan"}
+                      >
+                        Naqd yopiq ({u.cash_cancelled_count || 0})
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td>
-                  <button
-                    className={`btn sm ${u.is_blocked ? 'btn-success' : 'btn-outline'}`}
-                    onClick={() => toggleUserBlock(u.id, !u.is_blocked)}
-                  >
-                    {u.is_blocked ? 'Ochish' : 'Bloklash'}
-                  </button>
+                  {isSuperAdmin ? (
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        className={`btn sm ${u.is_blocked ? 'btn-success' : 'btn-outline'}`}
+                        onClick={() => toggleUserBlock(u.id, !u.is_blocked)}
+                      >
+                        {u.is_blocked ? 'Ochish' : 'Bloklash'}
+                      </button>
+                      <button
+                        className={`btn sm ${u.cash_payment_restricted ? 'btn-success' : 'btn-outline'}`}
+                        onClick={() => toggleCashRestriction(u.id, !u.cash_payment_restricted)}
+                      >
+                        {u.cash_payment_restricted ? 'Naqdni ochish' : 'Naqdni cheklash'}
+                      </button>
+                    </div>
+                  ) : (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--gray)' }}>Superadmin</span>
+                  )}
                 </td>
               </tr>
             ))}
@@ -1809,18 +1940,21 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
 
 // ─── COUPONS ─────────────────────────────────────────────────────────────────
 
-function CouponFormBody({ saveRef, ctx, reload }: {
+function CouponFormBody({ coupon, saveRef, ctx, reload }: {
+  coupon?: AdminCoupon;
   saveRef: SaveRef;
   ctx: AdminCtx;
   reload: () => void;
 }) {
   const { showToast, closeModal } = ctx;
+  const isEdit = Boolean(coupon);
   const [form, setForm] = useState({
-    code: '',
-    discount_type: 'percent' as 'percent' | 'fixed',
-    discount_value: '',
-    min_order_amount: '0',
-    max_uses: '100',
+    code: coupon?.code || '',
+    discount_type: (coupon?.discount_type || 'percent') as 'percent' | 'fixed',
+    discount_value: coupon ? String(coupon.discount_value) : '',
+    min_order_amount: coupon?.min_order_amount != null ? String(coupon.min_order_amount) : '0',
+    max_uses: coupon ? String(coupon.max_uses) : '100',
+    is_active: coupon ? Boolean(coupon.is_active) : true,
   });
 
   saveRef.current = async () => {
@@ -1832,19 +1966,28 @@ function CouponFormBody({ saveRef, ctx, reload }: {
     if (isNaN(value) || value <= 0) { showToast("To'g'ri qiymat kiriting!", 'error'); return; }
     if (form.discount_type === 'percent' && value > 100) { showToast('Foiz 100 dan oshmasligi kerak!', 'error'); return; }
     if (isNaN(maxUses) || maxUses < 1) { showToast("Limit kamida 1 bo'lishi kerak!", 'error'); return; }
-    const data = {
-      code,
-      discount_type: form.discount_type,
-      discount_value: value,
-      min_order_amount: minOrder,
-      max_uses: maxUses,
-      used_count: 0,
-      is_active: true
-    };
     try {
-      const res = await apiPost<{ error?: string }>('/api/admin/coupons', data);
-      if (res && res.error) throw new Error(res.error);
-      showToast('Saqlandi');
+      if (isEdit && coupon) {
+        await apiPut(`/api/admin/coupons/${coupon.id}`, {
+          discount_type: form.discount_type,
+          discount_value: value,
+          min_order_amount: minOrder,
+          max_uses: maxUses,
+          is_active: form.is_active,
+        });
+      } else {
+        const res = await apiPost<{ error?: string }>('/api/admin/coupons', {
+          code,
+          discount_type: form.discount_type,
+          discount_value: value,
+          min_order_amount: minOrder,
+          max_uses: maxUses,
+          used_count: 0,
+          is_active: form.is_active,
+        });
+        if (res && res.error) throw new Error(res.error);
+      }
+      showToast('Saqlandi', 'success');
       closeModal();
       reload();
     } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik! Kupon saqlanmadi', 'error'); }
@@ -1854,7 +1997,13 @@ function CouponFormBody({ saveRef, ctx, reload }: {
     <form onSubmit={e => e.preventDefault()}>
       <div className="form-group">
         <label>Kod</label>
-        <input className="form-input" placeholder="GUSTO15" value={form.code} onChange={e => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))} />
+        <input
+          className="form-input"
+          placeholder="GUSTO15"
+          disabled={isEdit}
+          value={form.code}
+          onChange={e => setForm(f => ({ ...f, code: e.target.value.toUpperCase() }))}
+        />
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
         <div className="form-group">
@@ -1879,6 +2028,16 @@ function CouponFormBody({ saveRef, ctx, reload }: {
           <input type="number" min={1} className="form-input" value={form.max_uses} onChange={e => setForm(f => ({ ...f, max_uses: e.target.value }))} />
         </div>
       </div>
+      {isEdit && (
+        <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 8 }}>
+          <input
+            type="checkbox"
+            checked={form.is_active}
+            onChange={e => setForm(f => ({ ...f, is_active: e.target.checked }))}
+          />
+          <span style={{ fontWeight: 700, fontSize: 13 }}>Faol</span>
+        </label>
+      )}
     </form>
   );
 }
@@ -1911,13 +2070,32 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
     );
   }
 
+  function openEditCouponModal(coupon: AdminCoupon): void {
+    const saveRef: SaveRef = { current: null };
+    openModal(
+      `Kupon: ${coupon.code}`,
+      <CouponFormBody coupon={coupon} saveRef={saveRef} ctx={ctx} reload={loadCoupons} />,
+      <button className="btn btn-primary" onClick={() => saveRef.current?.()}>Saqlash</button>
+    );
+  }
+
+  async function toggleCouponActive(c: AdminCoupon): Promise<void> {
+    try {
+      await apiPut(`/api/admin/coupons/${c.id}`, { is_active: !c.is_active });
+      showToast(c.is_active ? "Kupon o'chirib qo'yildi" : 'Kupon faollashtirildi', 'success');
+      void loadCoupons();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Holatni yangilab bo‘lmadi', 'error');
+    }
+  }
+
   async function deleteCoupon(id: string): Promise<void> {
     if (!confirm("O'chirish?")) return;
     try {
       await apiDelete(`/api/admin/coupons/${id}`);
-      showToast("O'chirildi");
+      showToast("O'chirildi", 'success');
       loadCoupons();
-    } catch (err) { showToast('Xatolik yuz berdi', 'error'); }
+    } catch (err) { showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error'); }
   }
 
   return (
@@ -2015,10 +2193,26 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
                     </span>
                   </td>
                   <td>
-                    <button className="btn btn-danger sm" onClick={() => deleteCoupon(c.id)} title="O'chirish">
-                      <Trash2 size={14} aria-hidden="true" />
-                      <span>O&apos;chirish</span>
-                    </button>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                      <button
+                        className={`btn sm ${c.is_active ? 'btn-outline' : 'btn-success'}`}
+                        onClick={() => void toggleCouponActive(c)}
+                        title={c.is_active ? "Faolsizlantirish" : "Yoqish"}
+                      >
+                        {c.is_active ? "O'chirish" : 'Yoqish'}
+                      </button>
+                      <button
+                        className="btn btn-outline sm"
+                        onClick={() => openEditCouponModal(c)}
+                        title="Tahrirlash"
+                      >
+                        Tahrirlash
+                      </button>
+                      <button className="btn btn-danger sm" onClick={() => deleteCoupon(c.id)} title="O'chirish">
+                        <Trash2 size={14} aria-hidden="true" />
+                        <span>O&apos;chirish</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -2032,11 +2226,44 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
 
 // ─── BROADCAST ───────────────────────────────────────────────────────────────
 
+interface BroadcastJobRow {
+  id: string;
+  status: string;
+  total_users: number;
+  sent_count: number;
+  failed_count: number;
+  blocked_count: number;
+  created_at?: string;
+}
+
 export function Broadcast({ ctx }: { ctx: AdminCtx }) {
   const { showToast } = ctx;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [jobs, setJobs] = useState<BroadcastJobRow[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const loadJobs = useCallback(async (): Promise<void> => {
+    try {
+      const data = await apiGet<BroadcastJobRow[]>('/api/admin/broadcast/status');
+      if (Array.isArray(data)) setJobs(data);
+    } catch {
+      // ignore background status fetch errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs]);
+
+  const hasRunningJob = jobs.some(j => j.status === 'running');
+  useEffect(() => {
+    if (!hasRunningJob) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadJobs();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [hasRunningJob, loadJobs]);
 
   function insertTag(openTag: string, closeTag: string, placeholder: string): void {
     const el = textareaRef.current;
@@ -2061,11 +2288,12 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
     if (!confirm('Haqiqatdan ham BARCHA mijozlarga ushbu xabarni yuborishni tasdiqlaysizmi?')) return;
     setSending(true);
     try {
-      await apiPost('/api/admin/broadcast', { message: text });
+      await apiPost('/api/admin/broadcast', { message: text, confirmed: true });
       showToast('Ommaviy xabar yuborish boshlandi!', 'success');
       setText('');
+      void loadJobs();
     } catch (err) {
-      showToast('Xatolik yuz berdi!', 'error');
+      showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi!', 'error');
     } finally {
       setSending(false);
     }
@@ -2135,9 +2363,33 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
               </div>
             </div>
             <div style={{ background: '#1E293B', padding: '10px 12px', borderRadius: '4px 12px 12px 12px', fontSize: '0.85rem', lineHeight: 1.5, color: '#F1F5F9', whiteSpace: 'pre-wrap', wordBreak: 'break-word', minHeight: 60 }}>
-              {text.trim() || <span style={{ color: '#64748B', fontStyle: 'italic' }}>Xabar matni shu yerda ko'rinadi...</span>}
+              {text.trim() || <span style={{ color: '#64748B', fontStyle: 'italic' }}>Xabar matni shu yerda ko&apos;rinadi...</span>}
             </div>
           </div>
+
+          {jobs.length > 0 && (
+            <div style={{ marginTop: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#94A3B8', textTransform: 'uppercase' }}>Oxirgi yuborishlar</span>
+                <button type="button" className="btn btn-outline sm" onClick={() => void loadJobs()}>Yangilash</button>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {jobs.slice(0, 5).map(j => (
+                  <div key={j.id} style={{ background: '#0F172A', borderRadius: 10, padding: '8px 12px', border: '1px solid rgba(255,255,255,0.06)', fontSize: '0.78rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
+                      <strong style={{ color: j.status === 'completed' ? '#10B981' : j.status === 'failed' ? '#EF4444' : '#F59E0B' }}>
+                        {j.status === 'running' ? 'Yuborilmoqda...' : j.status === 'completed' ? 'Yakunlandi' : j.status}
+                      </strong>
+                      <span style={{ color: '#94A3B8' }}>Jami: {j.total_users}</span>
+                    </div>
+                    <div style={{ color: '#CBD5E1' }}>
+                      Yetkazildi: <b>{j.sent_count}</b> · Bloklagan: <b>{j.blocked_count}</b> · Xato: <b>{j.failed_count}</b>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </>

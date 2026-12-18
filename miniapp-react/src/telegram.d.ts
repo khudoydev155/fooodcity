@@ -41,7 +41,15 @@ export interface TelegramWebApp {
   onEvent?: (eventType: string, eventHandler: () => void) => void;
   offEvent?: (eventType: string, eventHandler: () => void) => void;
   initData: string;
-  initDataUnsafe: { user?: TgUser };
+  initDataUnsafe: { user?: TgUser; start_param?: string };
+  BackButton?: {
+    show(): void;
+    hide(): void;
+    onClick(cb: () => void): void;
+    offClick(cb: () => void): void;
+  };
+  enableClosingConfirmation?: () => void;
+  disableClosingConfirmation?: () => void;
   HapticFeedback: {
     impactOccurred(style: 'light' | 'medium' | 'heavy' | 'rigid' | 'soft'): void;
     selectionChanged(): void;

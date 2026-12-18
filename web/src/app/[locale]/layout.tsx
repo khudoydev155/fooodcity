@@ -8,7 +8,7 @@ import { Header } from '@/components/Header';
 import { MobileCartBar } from '@/components/MobileCartBar';
 import { PageTransition } from '@/components/PageTransition';
 import { CartProvider } from '@/context/CartContext';
-import { fetchPublicConfig, getSiteUrl } from '@/lib/api';
+import { fetchPublicConfigSafe, getSiteUrl } from '@/lib/api';
 import { getMessages, isLocale, resolveBrandName, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates, buildRestaurantJsonLd } from '@/lib/seo';
 
@@ -43,7 +43,7 @@ export async function generateMetadata({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
   const siteName = resolveBrandName(config.site_name);
 
   return {
@@ -84,7 +84,7 @@ export default async function LocaleLayout({
     notFound();
   }
   const locale: Locale = rawLocale;
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
   const jsonLd = buildRestaurantJsonLd(config, locale);
 
   return (

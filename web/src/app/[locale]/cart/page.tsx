@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { CartPageView } from '@/components/CartPageView';
-import { fetchPublicConfig } from '@/lib/api';
+import { fetchPublicConfigSafe } from '@/lib/api';
 import { getMessages, isLocale, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
@@ -35,7 +35,7 @@ export default async function CartPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10">

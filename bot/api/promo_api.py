@@ -6,12 +6,12 @@ import uuid
 from aiohttp import web
 from PIL import Image, ImageOps, UnidentifiedImageError
 
-from bot.api.router import routes, verify_admin_token
+from bot.api.router import require_admin_role, routes, verify_admin_token
 from bot.config import config
 from bot.database import db
 
 logger = logging.getLogger(__name__)
-MAX_PROMO_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_PROMO_IMAGE_BYTES = 10 * 1024 * 1024
 PROMO_IMAGE_BUCKET = config.STORAGE_BUCKET
 PROMO_FIELDS = (
     "id,kind,title_uz,title_ru,title_en,subtitle_uz,subtitle_ru,subtitle_en,"
@@ -82,7 +82,7 @@ async def upload_promotion_image(request: web.Request):
             if not chunk:
                 break
             if len(buf) + len(chunk) > MAX_PROMO_IMAGE_BYTES:
-                return web.json_response({"error": "Rasm hajmi 12 MB dan oshmasligi kerak"}, status=413)
+                return web.json_response({"error": "Rasm hajmi 10 MB dan oshmasligi kerak"}, status=413)
             buf.extend(chunk)
         raw_bytes = bytes(buf)
     except Exception:
@@ -190,13 +190,22 @@ async def update_promotion(request: web.Request):
         return web.json_response({"error": "So'rov JSON formati noto'g'ri"}, status=400)
     if row is None:
         return web.json_response({"error": "Promo turi, rasm, tartib yoki havolani tekshiring"}, status=400)
+    promo_id = request.match_info["promo_id"]
     try:
+        existing_rows = await db._query(
+            f"SELECT {PROMO_FIELDS} FROM promotional_content WHERE id = %s LIMIT 1",
+            (promo_id,),
+        )
+        old_image_url = existing_rows[0].get("image_url") if existing_rows else None
         rows = await db._update_rows(
-            "promotional_content", row, {"id": request.match_info["promo_id"]}
+            "promotional_content", row, {"id": promo_id}
         )
         if not rows:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
         db.invalidate_promo_cache()
+        if old_image_url and old_image_url != row["image_url"]:
+            from bot.services.image_service import ImageService
+            await ImageService.delete_storage_url(old_image_url)
         return web.json_response(rows[0])
     except Exception:
         logger.exception("Promotion update failed")
@@ -205,16 +214,23 @@ async def update_promotion(request: web.Request):
 
 @routes.delete("/api/admin/promotions/{promo_id}")
 async def delete_promotion(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
+    promo_id = request.match_info["promo_id"]
     try:
         rows = await db._query(
-            "DELETE FROM promotional_content WHERE id = %s RETURNING id",
-            (request.match_info["promo_id"],),
+            "DELETE FROM promotional_content WHERE id = %s RETURNING id, image_url",
+            (promo_id,),
         )
         if not rows:
             return web.json_response({"error": "Promo topilmadi"}, status=404)
         db.invalidate_promo_cache()
+        old_url = rows[0].get("image_url")
+        if old_url:
+            from bot.services.image_service import ImageService
+            await ImageService.delete_storage_url(old_url)
+        await db.log_admin_audit(int((payload or {}).get("id") or 0), str((payload or {}).get("role") or ""), "delete_promotion", "promotion", promo_id)
         return web.json_response({"success": True})
     except Exception:
         logger.exception("Promotion delete failed")

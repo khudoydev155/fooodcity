@@ -1,6 +1,6 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { OrderTrackingView } from '@/components/OrderTrackingView';
 
 vi.mock('next/navigation', () => ({
@@ -47,5 +47,54 @@ describe('OrderTrackingView', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
     const firstCallHeaders = new Headers(fetchMock.mock.calls[0]?.[1]?.headers);
     expect(firstCallHeaders.get('X-Tracking-Token')).toBe('track-token-xyz');
+  });
+
+  it('submits rating on delivered order and retains cached order view if manual refresh hits 503', async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            id: '261201-056',
+            status: 'delivered',
+            fulfillment_mode: 'pickup',
+            items: [{ id: 'i1', name_en: 'Tovuq Lavash', qty: 2, price: 32000 }],
+            subtotal: 64000,
+            delivery_fee: 0,
+            discount: 0,
+            total: 64000,
+            payment_method: 'cash',
+            payment_status: 'paid',
+            rating: null,
+            order_source: 'web',
+            created_at: '2026-12-01T12:00:00Z',
+          }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, rating: 5 }), { status: 200 }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'Upstream down' }), { status: 503 }));
+
+    render(<OrderTrackingView locale="en" orderId="261201-056" />);
+
+    expect(await screen.findByText('#261201-056')).toBeInTheDocument();
+    expect(screen.getByText('Rate your order')).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: '5' }));
+    });
+    expect(await screen.findByText('Thank you for rating!')).toBeInTheDocument();
+
+    const rateCall = fetchMock.mock.calls.find(([url]) => String(url).includes('/rate'));
+    expect(rateCall).toBeDefined();
+
+    // Transient 503 on manual refresh preserves the order UI and shows non-blocking warning
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    });
+    expect(await screen.findByText(/showing last cached order status/i)).toBeInTheDocument();
+    expect(screen.getByText('#261201-056')).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -14,9 +15,11 @@ import {
   Phone,
   RefreshCw,
   Shield,
+  Star,
   Truck,
   XCircle,
 } from 'lucide-react';
+import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -27,6 +30,7 @@ import { formatPrice, getLocalizedField, type Locale } from '@/lib/i18n';
 
 const ORDERED_STAGES = ['new', 'confirmed', 'cooking', 'delivering', 'delivered'] as const;
 const POLL_MS = 6000;
+const PENDING_ORDER_STORAGE_KEY = 'gusto_pending_web_order';
 
 function TrackingSkeleton() {
   return (
@@ -75,10 +79,30 @@ export function OrderTrackingView({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pollWarning, setPollWarning] = useState<string | null>(null);
   const [tabHidden, setTabHidden] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [submittingRating, setSubmittingRating] = useState(false);
+  const [ratingError, setRatingError] = useState<string | null>(null);
+  const [cashRestrictionNotice, setCashRestrictionNotice] = useState(false);
+
+  const clearPendingOrderIfSettled = useCallback((nextOrder: WebOrderStatusData) => {
+    if (nextOrder.payment_status === 'paid' || nextOrder.status === 'cancelled') {
+      try {
+        const raw = window.localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { orderId?: string };
+          if (!parsed.orderId || parsed.orderId === nextOrder.id) {
+            window.localStorage.removeItem(PENDING_ORDER_STORAGE_KEY);
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
 
   const buildHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = {};
@@ -99,20 +123,31 @@ export function OrderTrackingView({
         });
         const data = (await res.json().catch(() => ({}))) as WebOrderStatusData & { error?: string };
         if (!res.ok) {
-          setErrorMsg(data.error || ct.tracking.notFoundBody);
-          setOrder(null);
+          const isAuthOrMissing = res.status === 401 || res.status === 403 || res.status === 404;
+          if (!order || isAuthOrMissing) {
+            setErrorMsg(data.error || ct.tracking.notFoundBody);
+            setOrder(null);
+          } else {
+            setPollWarning(ct.tracking.pollWarning);
+          }
           return;
         }
         setOrder(data);
         setErrorMsg(null);
+        setPollWarning(null);
+        clearPendingOrderIfSettled(data);
       } catch {
-        setErrorMsg(ct.tracking.notFoundBody);
+        if (!order) {
+          setErrorMsg(ct.tracking.notFoundBody);
+        } else {
+          setPollWarning(ct.tracking.pollWarning);
+        }
       } finally {
         setLoading(false);
         if (manual) setRefreshing(false);
       }
     },
-    [orderId, buildHeaders, ct.tracking.notFoundBody],
+    [orderId, buildHeaders, ct.tracking.notFoundBody, ct.tracking.pollWarning, order, clearPendingOrderIfSettled],
   );
 
   useEffect(() => {
@@ -132,6 +167,8 @@ export function OrderTrackingView({
         } else {
           setOrder(data);
           setErrorMsg(null);
+          setPollWarning(null);
+          clearPendingOrderIfSettled(data);
         }
       } catch {
         if (active) {
@@ -147,7 +184,7 @@ export function OrderTrackingView({
     return () => {
       active = false;
     };
-  }, [orderId, buildHeaders, ct.tracking.notFoundBody]);
+  }, [orderId, buildHeaders, ct.tracking.notFoundBody, clearPendingOrderIfSettled]);
 
   useEffect(() => {
     const isTerminal = order?.status === 'delivered' || order?.status === 'cancelled';
@@ -191,10 +228,37 @@ export function OrderTrackingView({
       if (res.ok && url) {
         window.location.assign(url);
       } else {
-        setErrorMsg(data.error || ct.genericOrderError);
+        setPollWarning(data.error || ct.genericOrderError);
       }
     } finally {
       setPaying(false);
+    }
+  };
+
+  const handleRateOrder = async (rating: number) => {
+    if (!order || submittingRating || order.rating != null) return;
+    setSubmittingRating(true);
+    setRatingError(null);
+    try {
+      const res = await fetch(`/api/session/orders/${encodeURIComponent(order.id)}/rate`, {
+        method: 'POST',
+        headers: {
+          ...buildHeaders(),
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'fetch',
+        },
+        body: JSON.stringify({ rating }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setRatingError(data.error || ct.tracking.rateError);
+        return;
+      }
+      setOrder((prev) => (prev ? { ...prev, rating } : prev));
+    } catch {
+      setRatingError(ct.tracking.rateError);
+    } finally {
+      setSubmittingRating(false);
     }
   };
 
@@ -210,6 +274,10 @@ export function OrderTrackingView({
         },
       });
       if (res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { cash_restricted?: boolean };
+        if (data.cash_restricted) {
+          setCashRestrictionNotice(true);
+        }
         setConfirmCancelOpen(false);
         await fetchOrder();
       } else {
@@ -252,6 +320,13 @@ export function OrderTrackingView({
 
   return (
     <div className="fc-animate-fade-up space-y-6">
+      {pollWarning ? (
+        <Alert variant="warning" role="status">
+          <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <p className="text-xs font-semibold">{pollWarning}</p>
+        </Alert>
+      ) : null}
+
       {/* Header Status Card */}
       <Card>
         <div className="mx-5 mt-4 h-1 rounded-full brand-gradient opacity-90 sm:mx-8" aria-hidden="true" />
@@ -436,9 +511,21 @@ export function OrderTrackingView({
                 >
                   {ct.tracking.keepOrderBtn}
                 </Button>
+                {order.payment_method === 'cash' ? (
+                  <p className="w-full px-1 text-[11px] font-semibold text-[var(--text2)]">
+                    {ct.paymentMethods.cashRestrictedBanner}
+                  </p>
+                ) : null}
               </div>
             ) : null}
           </div>
+
+          {cashRestrictionNotice ? (
+            <Alert variant="warning">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="text-xs font-semibold">{ct.paymentMethods.cashRestrictedBanner}</p>
+            </Alert>
+          ) : null}
         </div>
       </Card>
 
@@ -546,6 +633,48 @@ export function OrderTrackingView({
               {ct.tracking.backToMenu}
             </Link>
           </Card>
+
+          {order.status === 'delivered' ? (
+            <Card className="mt-4 space-y-3 p-5 sm:p-6">
+              <h2 className="text-sm font-black text-[var(--text)]">{ct.tracking.rateTitle}</h2>
+              {order.rating != null ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1 text-[var(--accent)]" aria-label={`${order.rating} / 5`}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <Star
+                        key={star}
+                        className={`h-5 w-5 ${star <= (order.rating ?? 0) ? 'fill-current' : 'opacity-30'}`}
+                        aria-hidden="true"
+                      />
+                    ))}
+                  </div>
+                  <p className="text-xs font-bold text-[var(--success-text)]">{ct.tracking.rateThanks}</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5" role="group" aria-label={ct.tracking.rateTitle}>
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        key={star}
+                        type="button"
+                        disabled={submittingRating}
+                        aria-label={`${star}`}
+                        onClick={() => void handleRateOrder(star)}
+                        className="cursor-pointer rounded-xl p-1.5 text-[var(--accent)] transition-transform hover:scale-110 active:scale-95 disabled:opacity-50"
+                      >
+                        <Star className="h-6 w-6 fill-current" aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                  {ratingError ? (
+                    <p role="alert" className="text-xs font-bold text-[var(--primary-text)]">
+                      {ratingError}
+                    </p>
+                  ) : null}
+                </div>
+              )}
+            </Card>
+          ) : null}
         </aside>
       </div>
     </div>

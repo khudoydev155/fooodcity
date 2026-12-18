@@ -15,6 +15,7 @@ interface NavDef {
   page: AdminPage;
   label: string;
   icon: ReactNode;
+  superadminOnly?: boolean;
 }
 
 interface NavSection {
@@ -43,13 +44,13 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { page: 'users', label: 'Foydalanuvchilar', icon: <UsersIcon size={18} /> },
       { page: 'couriers', label: 'Kuryerlar', icon: <Truck size={18} /> },
-      { page: 'broadcast', label: 'Broadcast', icon: <BroadcastIcon size={18} /> },
+      { page: 'broadcast', label: 'Broadcast', icon: <BroadcastIcon size={18} />, superadminOnly: true },
     ]
   },
   {
     title: 'Tizim',
     items: [
-      { page: 'settings', label: 'Sozlamalar', icon: <SettingsIcon size={18} /> },
+      { page: 'settings', label: 'Sozlamalar', icon: <SettingsIcon size={18} />, superadminOnly: true },
     ]
   }
 ];
@@ -310,7 +311,9 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
     return () => clearInterval(interval);
   }, [showToast]);
 
-  const ctx: AdminCtx = { showToast, openModal, closeModal, refreshTick, bumpRefresh };
+  const adminRole = (sessionStorage.getItem('admin_role') || 'staff') as AdminRole;
+  const isSuperAdmin = adminRole === 'superadmin';
+  const ctx: AdminCtx = { showToast, openModal, closeModal, refreshTick, bumpRefresh, adminRole };
 
   const adminUser = (() => {
     try {
@@ -319,7 +322,6 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
       return {};
     }
   })();
-  const adminRole = sessionStorage.getItem('admin_role') || 'staff';
 
   return (
     <>
@@ -336,26 +338,30 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
           </div>
 
           <div className="nav-list">
-            {NAV_SECTIONS.map((section, sIdx) => (
-              <div key={sIdx} className="nav-section">
-                <div className="nav-section-title">{section.title}</div>
-                <ul style={{ listStyle: 'none' }}>
-                  {section.items.map(n => (
-                    <li key={n.page} className={`nav-item${currentPage === n.page ? ' active' : ''}`}>
-                      <Link
-                        to={`/${n.page}`}
-                        className="nav-link"
-                        title={n.label}
-                        aria-current={currentPage === n.page ? 'page' : undefined}
-                      >
-                        {n.icon}
-                        <span>{n.label}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+            {NAV_SECTIONS.map((section, sIdx) => {
+              const visibleItems = section.items.filter(n => !n.superadminOnly || isSuperAdmin);
+              if (visibleItems.length === 0) return null;
+              return (
+                <div key={sIdx} className="nav-section">
+                  <div className="nav-section-title">{section.title}</div>
+                  <ul style={{ listStyle: 'none' }}>
+                    {visibleItems.map(n => (
+                      <li key={n.page} className={`nav-item${currentPage === n.page ? ' active' : ''}`}>
+                        <Link
+                          to={`/${n.page}`}
+                          className="nav-link"
+                          title={n.label}
+                          aria-current={currentPage === n.page ? 'page' : undefined}
+                        >
+                          {n.icon}
+                          <span>{n.label}</span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
           </div>
 
           <div className="sidebar-footer">
@@ -405,8 +411,8 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
               <Route path="/users" element={<Users ctx={ctx} />} />
               <Route path="/coupons" element={<Coupons ctx={ctx} />} />
               <Route path="/couriers" element={<Couriers ctx={ctx} />} />
-              <Route path="/broadcast" element={<Broadcast ctx={ctx} />} />
-              <Route path="/settings" element={<Settings ctx={ctx} />} />
+              <Route path="/broadcast" element={isSuperAdmin ? <Broadcast ctx={ctx} /> : <Navigate to="/dashboard" replace />} />
+              <Route path="/settings" element={isSuperAdmin ? <Settings ctx={ctx} /> : <Navigate to="/dashboard" replace />} />
             </Routes>
           </div>
         </section>
