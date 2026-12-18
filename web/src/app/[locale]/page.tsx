@@ -7,14 +7,14 @@ import { MotionReveal } from '@/components/MotionReveal';
 import { PopularDishesView } from '@/components/PopularDishesView';
 import {
   buildMenuRedirectHref,
-  fetchMenuCatalog,
-  fetchPromotions,
-  fetchPublicConfig,
+  fetchMenuCatalogSafe,
+  fetchPromotionsSafe,
+  fetchPublicConfigSafe,
   getMenuImage,
   resolveMediaUrl,
   sanitizeExternalHref,
 } from '@/lib/api';
-import { formatPrice, getLocalizedField, getMessages, isLocale, type Locale } from '@/lib/i18n';
+import { formatPrice, getLocalizedField, getMessages, isLocale, resolveBrandName, type Locale } from '@/lib/i18n';
 
 export const revalidate = 45;
 
@@ -27,9 +27,9 @@ export default async function HomePage({
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
   const [config, catalog, promotions] = await Promise.all([
-    fetchPublicConfig(),
-    fetchMenuCatalog(),
-    fetchPromotions(),
+    fetchPublicConfigSafe(),
+    fetchMenuCatalogSafe(),
+    fetchPromotionsSafe(),
   ]);
 
   const categories = [...catalog.categories].sort(
@@ -85,7 +85,7 @@ export default async function HomePage({
             />
           ) : (
             <div className="home-hero-empty">
-              <span>{config.site_name}</span>
+              <span>{resolveBrandName(config.site_name)}</span>
             </div>
           )}
           {heroItem ? (

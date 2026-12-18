@@ -2,10 +2,13 @@
 In-memory sliding-window rate limiter with Telegram user keying for CGNAT safety,
 proxy-safe IP extraction, and bounded memory.
 """
+import ipaddress
 import logging
 import time
 from collections import OrderedDict, deque
 from aiohttp import web
+
+from bot.config import config
 
 logger = logging.getLogger(__name__)
 
@@ -45,16 +48,56 @@ _last_cleanup = 0.0
 _CLEANUP_INTERVAL = 180
 
 
+def _trusted_networks():
+    nets = []
+    for raw in (getattr(config, "TRUSTED_PROXIES", None) or []):
+        try:
+            nets.append(ipaddress.ip_network(str(raw).strip(), strict=False))
+        except ValueError:
+            continue
+    return nets
+
+
+def _is_trusted_proxy(ip_str: str | None) -> bool:
+    if not ip_str:
+        return False
+    try:
+        addr = ipaddress.ip_address(ip_str.strip())
+    except ValueError:
+        return False
+    return any(addr in net for net in _trusted_networks())
+
+
+def _is_valid_ip(ip_str: str | None) -> bool:
+    if not ip_str:
+        return False
+    try:
+        ipaddress.ip_address(ip_str.strip())
+        return True
+    except ValueError:
+        return False
+
+
 def _client_ip(request: web.Request) -> str:
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip:
-        return real_ip.strip()
+    remote_ip = (request.remote or "").strip()
+    if not _is_trusted_proxy(remote_ip):
+        return remote_ip or "unknown"
+
     xff = request.headers.get("X-Forwarded-For")
     if xff:
         parts = [p.strip() for p in xff.split(",") if p.strip()]
-        if parts:
-            return parts[-1]
-    return request.remote or "unknown"
+        for candidate in reversed(parts):
+            if _is_valid_ip(candidate) and not _is_trusted_proxy(candidate):
+                return candidate
+        for candidate in reversed(parts):
+            if _is_valid_ip(candidate):
+                return candidate
+
+    real_ip = (request.headers.get("X-Real-IP") or "").strip()
+    if _is_valid_ip(real_ip):
+        return real_ip
+
+    return remote_ip or "unknown"
 
 
 def _rate_subject(request: web.Request, rule_key: str) -> str:

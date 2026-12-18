@@ -48,6 +48,9 @@ export interface AdminOrder {
   payment_status?: PaymentStatus;
   payment_receipt_url?: string | null;
   payment_receipt_uploaded_at?: string | null;
+  fulfillment_mode?: 'delivery' | 'pickup' | null;
+  loyalty_points_used?: number | null;
+  sla_alerted_at?: string | null;
   customer_phone?: string | null;
   customer_name?: string | null;
   order_source?: 'telegram' | 'web';
@@ -67,6 +70,7 @@ export interface AdminMenuItem {
   emoji?: string | null;
   badge?: string | null;
   is_available: boolean;
+  sort_order?: number | null;
 }
 
 export interface AdminCategory {
@@ -85,6 +89,10 @@ export interface AdminUser {
   loyalty_points?: number | null;
   created_at: string;
   is_blocked?: boolean;
+  cash_payment_restricted?: boolean;
+  cash_cancelled_count?: number | null;
+  cash_blocked_until?: string | null;
+  cash_restricted_reason?: string | null;
 }
 
 export interface AdminCoupon {
@@ -92,6 +100,7 @@ export interface AdminCoupon {
   code: string;
   discount_type: 'percent' | 'fixed';
   discount_value: number;
+  min_order_amount?: number | null;
   used_count: number;
   max_uses: number;
   is_active: boolean;
@@ -144,6 +153,7 @@ export interface AdminCtx {
   closeModal: () => void;
   refreshTick: number;
   bumpRefresh: () => void;
+  adminRole?: AdminRole;
 }
 
 /** Modal footer tugmasi forma ichidagi saqlash funksiyasini chaqirishi uchun */

@@ -17,6 +17,8 @@ const ipv6Agent = new https.Agent({
   }
 });
 
+const supabaseTarget = (process.env.VITE_SUPABASE_URL || '').trim();
+
 export default defineConfig({
   plugins: [react()],
   base: '/',
@@ -34,12 +36,16 @@ export default defineConfig({
     proxy: {
       '/api': 'http://127.0.0.1:8000',
       '/health': 'http://127.0.0.1:8000',
-      '/supabase-proxy': {
-        target: 'https://jciuzrttciqmmnweglpd.supabase.co',
-        changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/supabase-proxy/, ''),
-        agent: ipv6Agent
-      }
+      ...(supabaseTarget
+        ? {
+            '/supabase-proxy': {
+              target: supabaseTarget,
+              changeOrigin: true,
+              rewrite: (path) => path.replace(/^\/supabase-proxy/, ''),
+              agent: ipv6Agent
+            }
+          }
+        : {})
     }
   },
   build: {

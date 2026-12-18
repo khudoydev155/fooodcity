@@ -20,7 +20,40 @@ logger = logging.getLogger(__name__)
 
 TASHKENT_TZ = timezone(timedelta(hours=5))
 VALID_ORDER_STATUSES = {"new", "confirmed", "cooking", "delivering", "delivered", "cancelled"}
+ORDER_STATUS_RANK = {"new": 1, "confirmed": 2, "cooking": 3, "delivering": 4, "delivered": 5}
 VALID_PAYMENT_METHODS = {"cash", "click", "payme"}
+
+
+def is_user_cash_restricted(user_row: dict | None) -> tuple[bool, int, str | None, str | None]:
+    """
+    Returns (restricted, cancelled_count, blocked_until_iso, reason) from a user row,
+    respecting CASH_CANCEL_BLOCK_THRESHOLD and CASH_BLOCK_DURATION_HOURS expiry.
+    """
+    if not user_row:
+        return False, 0, None, None
+    cancelled_count = max(0, int(user_row.get("cash_cancelled_count") or 0))
+    threshold = max(0, int(getattr(config, "CASH_CANCEL_BLOCK_THRESHOLD", 1) or 0))
+    blocked_until_raw = user_row.get("cash_blocked_until")
+    blocked_until_iso = str(blocked_until_raw) if blocked_until_raw else None
+    reason = str(user_row.get("cash_restricted_reason") or "").strip() or None
+
+    if blocked_until_iso:
+        try:
+            expiry = _parse_iso(blocked_until_iso)
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) >= expiry:
+                return False, 0, None, None
+        except Exception:
+            pass
+
+    if bool(user_row.get("cash_payment_restricted")):
+        return True, cancelled_count, blocked_until_iso, reason or "cash_order_cancelled"
+
+    if threshold > 0 and cancelled_count >= threshold:
+        return True, cancelled_count, blocked_until_iso, reason or "cash_order_cancelled"
+
+    return False, cancelled_count, blocked_until_iso, reason
 
 # Only opt into hardcoded Cloudflare IPv6 fallback when explicitly configured.
 # Enabling it unconditionally breaks IPv4-only Docker/Railway containers.
@@ -268,6 +301,40 @@ class DatabaseManager:
         except Exception as e:
             logger.error("Phone verification save failed for user %s: %s", user_id, e)
             return False
+
+    async def save_unverified_user_phone(self, user_id: int, phone: str) -> bool:
+        """Stores a checkout contact phone only if the user does not already have a verified phone."""
+        try:
+            rows = await self._query(
+                """
+                UPDATE users
+                SET phone = %s
+                WHERE id = %s AND (phone IS NULL OR phone = '' OR phone_verified_at IS NULL)
+                RETURNING id
+                """,
+                (phone, user_id),
+            )
+            return bool(rows)
+        except Exception as e:
+            logger.error("Unverified phone save failed for user %s: %s", user_id, e)
+            return False
+
+    async def count_active_cash_orders(self, user_id: int) -> int:
+        try:
+            rows = await self._query(
+                """
+                SELECT COUNT(*)::INTEGER AS count
+                FROM orders
+                WHERE user_id = %s
+                  AND LOWER(COALESCE(payment_method, 'cash')) = 'cash'
+                  AND status IN ('new', 'confirmed', 'cooking', 'delivering')
+                """,
+                (int(user_id),),
+            )
+            return int(rows[0]["count"]) if rows else 0
+        except Exception as e:
+            logger.error("count_active_cash_orders(%s) failed: %s", user_id, e)
+            return 0
 
     async def update_user_location(self, user_id: int, lat: float, lon: float, address: str):
         try:
@@ -562,6 +629,8 @@ class DatabaseManager:
                             bump=(attempt + random.randint(0, attempt)) if attempt > 0 else 0,
                         )
 
+                point_value = max(1, int(getattr(config, "LOYALTY_POINTS_VALUE", 10) or 10))
+                cash_threshold = max(0, int(getattr(config, "CASH_CANCEL_BLOCK_THRESHOLD", 1) or 0))
                 rpc_params = (
                     str(order_id),
                     int(user_id),
@@ -581,11 +650,13 @@ class DatabaseManager:
                     "web" if order_source == "web" else "telegram",
                     str(customer_name or "").strip()[:120] or None,
                     str(customer_phone or "").strip()[:32] or None,
+                    point_value,
+                    cash_threshold,
                 )
 
                 try:
                     result_rows = await self._query(
-                        "SELECT create_order_atomic(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS result",
+                        "SELECT create_order_atomic(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) AS result",
                         rpc_params,
                     )
                     outcome = result_rows[0]["result"] if result_rows else None
@@ -612,6 +683,7 @@ class DatabaseManager:
                     }
 
                 err_msg = (outcome or {}).get("error", "") if outcome else "noma'lum xato"
+                err_code = (outcome or {}).get("code") if isinstance(outcome, dict) else None
                 is_id_collision = any(s in err_msg.lower() for s in ("duplicate", "unique constraint", "orders_pkey"))
                 if is_id_collision and attempt < max_attempts - 1:
                     last_error = err_msg
@@ -620,7 +692,10 @@ class DatabaseManager:
 
                 if err_msg:
                     logger.warning(f"create_order: PostgreSQL function failed: {err_msg}")
-                return {"_error": err_msg or "Buyurtmani saqlab bo'lmadi"}
+                err_result = {"_error": err_msg or "Buyurtmani saqlab bo'lmadi"}
+                if err_code:
+                    err_result["_code"] = err_code
+                return err_result
 
             logger.error(f"create_order: {max_attempts} urinishdan keyin ham ID to'qnashuvi hal bo'lmadi: {last_error}")
             return {"_error": "Server band, iltimos qayta urinib ko'ring"}
@@ -637,41 +712,52 @@ class DatabaseManager:
             prior_start_dt = start_dt - diff
             prior_end_dt = start_dt
 
-            orders, users, prior_orders = await asyncio.gather(
+            curr_rows, users, prior_rows = await asyncio.gather(
                 self._query(
-                    "SELECT total, status, payment_status, user_id FROM orders WHERE created_at >= %s AND created_at <= %s",
+                    """
+                    SELECT
+                        COUNT(*)::INTEGER AS total_orders,
+                        COUNT(*) FILTER (WHERE status IN ('new', 'confirmed', 'cooking', 'delivering'))::INTEGER AS active_orders,
+                        COUNT(*) FILTER (WHERE status = 'delivered')::INTEGER AS delivered_orders,
+                        COUNT(*) FILTER (WHERE status = 'cancelled')::INTEGER AS cancelled_orders,
+                        COUNT(*) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid')::INTEGER AS paid_orders,
+                        COALESCE(SUM(total) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid'), 0)::BIGINT AS revenue,
+                        COUNT(*) FILTER (WHERE status <> 'cancelled' AND payment_status <> 'paid')::INTEGER AS pending_payment_orders,
+                        COALESCE(SUM(total) FILTER (WHERE status <> 'cancelled' AND payment_status <> 'paid'), 0)::BIGINT AS pending_payment_amount,
+                        COUNT(DISTINCT user_id) FILTER (WHERE status <> 'cancelled' AND user_id IS NOT NULL)::INTEGER AS unique_customers
+                    FROM orders
+                    WHERE created_at >= %s AND created_at <= %s
+                    """,
                     (start_dt.isoformat(), end_dt.isoformat()),
                 ),
                 self._query("SELECT COUNT(*) AS count FROM users"),
                 self._query(
-                    "SELECT total, status, payment_status FROM orders WHERE created_at >= %s AND created_at < %s",
+                    """
+                    SELECT
+                        COUNT(*)::INTEGER AS total_orders,
+                        COALESCE(SUM(total) FILTER (WHERE status <> 'cancelled' AND payment_status = 'paid'), 0)::BIGINT AS revenue
+                    FROM orders
+                    WHERE created_at >= %s AND created_at < %s
+                    """,
                     (prior_start_dt.isoformat(), prior_end_dt.isoformat()),
                 ),
             )
 
-            curr_count = len(orders)
-            status_counts = {}
-            for order in orders:
-                status = order.get("status") or "unknown"
-                status_counts[status] = status_counts.get(status, 0) + 1
-            valid_orders = [o for o in orders if o.get("status") != "cancelled"]
-            paid_orders = [o for o in valid_orders if o.get("payment_status") == "paid"]
-            pending_orders = [o for o in valid_orders if o.get("payment_status") != "paid"]
-            curr_rev = sum(o.get("total") or 0 for o in paid_orders)
-            pending_amount = sum(o.get("total") or 0 for o in pending_orders)
-            paid_order_count = len(paid_orders)
-            unique_customers = len({o.get("user_id") for o in valid_orders if o.get("user_id") is not None})
+            curr = curr_rows[0] if curr_rows else {}
+            prior = prior_rows[0] if prior_rows else {}
 
-            prior_count = len(prior_orders)
-            prior_rev = sum(
-                o.get("total") or 0 for o in prior_orders
-                if o.get("status") != "cancelled" and o.get("payment_status") == "paid"
-            )
+            curr_count = int(curr.get("total_orders") or 0)
+            curr_rev = int(curr.get("revenue") or 0)
+            paid_order_count = int(curr.get("paid_orders") or 0)
+            delivered_count = int(curr.get("delivered_orders") or 0)
+            cancelled_count = int(curr.get("cancelled_orders") or 0)
+            prior_count = int(prior.get("total_orders") or 0)
+            prior_rev = int(prior.get("revenue") or 0)
 
-            def calc_diff(curr, prior):
-                if prior == 0:
-                    return 100 if curr > 0 else 0
-                return round(((curr - prior) / prior) * 100)
+            def calc_diff(c, p):
+                if p == 0:
+                    return 100 if c > 0 else 0
+                return round(((c - p) / p) * 100)
 
             today = {
                 "orders": curr_count,
@@ -679,19 +765,19 @@ class DatabaseManager:
                 "revenue": curr_rev,
                 "revenue_diff": calc_diff(curr_rev, prior_rev),
                 "average_order_value": round(curr_rev / paid_order_count) if paid_order_count else 0,
-                "active_orders": sum(status_counts.get(status, 0) for status in ("new", "confirmed", "cooking", "delivering")),
-                "delivered_orders": status_counts.get("delivered", 0),
-                "cancelled_orders": status_counts.get("cancelled", 0),
+                "active_orders": int(curr.get("active_orders") or 0),
+                "delivered_orders": delivered_count,
+                "cancelled_orders": cancelled_count,
                 "paid_orders": paid_order_count,
-                "pending_payment_orders": len(pending_orders),
-                "pending_payment_amount": pending_amount,
-                "unique_customers": unique_customers,
-                "cancellation_rate": round(status_counts.get("cancelled", 0) / curr_count * 100) if curr_count else 0,
-                "delivery_rate": round(status_counts.get("delivered", 0) / curr_count * 100) if curr_count else 0,
+                "pending_payment_orders": int(curr.get("pending_payment_orders") or 0),
+                "pending_payment_amount": int(curr.get("pending_payment_amount") or 0),
+                "unique_customers": int(curr.get("unique_customers") or 0),
+                "cancellation_rate": round(cancelled_count / curr_count * 100) if curr_count else 0,
+                "delivery_rate": round(delivered_count / curr_count * 100) if curr_count else 0,
             }
             return {
                 "today": today,
-                "total_users": users[0]["count"] if users else 0,
+                "total_users": int(users[0]["count"]) if users else 0,
                 "today_count": curr_count,
                 "today_count_diff": calc_diff(curr_count, prior_count),
                 "today_revenue": curr_rev,
@@ -785,8 +871,45 @@ class DatabaseManager:
             logger.exception("Error get_admin_orders: %s", e)
             raise
 
+    async def get_admin_order_counts(self, search=None, start_date=None, end_date=None) -> dict:
+        conditions = []
+        params: list = []
+        if start_date:
+            conditions.append("o.created_at >= %s")
+            params.append(start_date)
+        if end_date:
+            conditions.append("o.created_at <= %s")
+            params.append(end_date)
+        safe_search = _sanitize_search(search) if search else ""
+        if safe_search:
+            conditions.append(
+                "(o.id ILIKE %s OR u.full_name ILIKE %s OR u.username ILIKE %s OR u.phone ILIKE %s)"
+            )
+            pattern = f"%{safe_search}%"
+            params.extend([pattern] * 4)
+        where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        rows = await self._query(
+            f"""
+            SELECT o.status, COUNT(*)::INTEGER AS count
+            FROM orders AS o
+            LEFT JOIN users AS u ON u.id = o.user_id
+            {where_clause}
+            GROUP BY o.status
+            """,
+            params,
+        )
+        by_status: dict[str, int] = {}
+        total = 0
+        for r in rows:
+            st = str(r.get("status") or "")
+            cnt = int(r.get("count") or 0)
+            if st:
+                by_status[st] = cnt
+                total += cnt
+        return {"total": total, "by_status": by_status}
+
     async def get_admin_analytics(self, start_date=None, end_date=None):
-        """Returns aggregated analytics for Chart.js with consistent local timezone alignment."""
+        """Returns SQL-aggregated analytics for Chart.js aligned to Asia/Tashkent."""
         try:
             start_dt, end_dt = _resolve_date_range(start_date, end_date)
 
@@ -799,74 +922,90 @@ class DatabaseManager:
             if end_dt < start_dt:
                 start_dt, end_dt = end_dt, start_dt
 
-            orders, users_all_res, users_returning_res = await asyncio.gather(
+            diff_seconds = (end_dt - start_dt).total_seconds()
+            hourly = diff_seconds <= 24 * 60 * 60
+
+            rev_sql = (
+                """
+                SELECT
+                    DATE_TRUNC('hour', created_at AT TIME ZONE 'Asia/Tashkent') AS bucket,
+                    COALESCE(SUM(total), 0)::BIGINT AS revenue
+                FROM orders
+                WHERE created_at >= %s AND created_at <= %s
+                  AND status <> 'cancelled' AND payment_status = 'paid'
+                GROUP BY bucket
+                ORDER BY bucket
+                """
+                if hourly
+                else """
+                SELECT
+                    TO_CHAR(created_at AT TIME ZONE 'Asia/Tashkent', 'YYYY-MM-DD') AS day_key,
+                    COALESCE(SUM(total), 0)::BIGINT AS revenue
+                FROM orders
+                WHERE created_at >= %s AND created_at <= %s
+                  AND status <> 'cancelled' AND payment_status = 'paid'
+                GROUP BY day_key
+                ORDER BY day_key
+                """
+            )
+
+            rev_rows, top_rows, users_all_res, users_returning_res = await asyncio.gather(
+                self._query(rev_sql, (start_dt.isoformat(), end_dt.isoformat())),
                 self._query(
-                    "SELECT created_at, total, items, status, payment_status FROM orders WHERE created_at >= %s AND created_at <= %s",
+                    """
+                    SELECT
+                        COALESCE(elem->>'name_uz', elem->>'name_ru', elem->>'name_en', elem->>'id', 'Taom') AS item_name,
+                        SUM(GREATEST(1, COALESCE(NULLIF(elem->>'qty', '')::INTEGER, 1)))::INTEGER AS qty_sum
+                    FROM orders, LATERAL jsonb_array_elements(COALESCE(items, '[]'::jsonb)) AS elem
+                    WHERE created_at >= %s AND created_at <= %s AND status <> 'cancelled'
+                    GROUP BY item_name
+                    ORDER BY qty_sum DESC
+                    LIMIT 5
+                    """,
                     (start_dt.isoformat(), end_dt.isoformat()),
                 ),
                 self._query("SELECT COUNT(*) AS count FROM users"),
                 self._query("SELECT COUNT(*) AS count FROM users WHERE total_orders > 1"),
             )
 
-            diff_seconds = (end_dt - start_dt).total_seconds()
-            hourly = diff_seconds <= 24 * 60 * 60
-
             if hourly:
-                buckets: dict[datetime, int] = {}
+                bucket_totals: dict[tuple[int, int, int, int], int] = {}
+                for row in rev_rows:
+                    b = row.get("bucket")
+                    if not b:
+                        continue
+                    dt_val = _parse_iso(b) if isinstance(b, str) else b
+                    if dt_val.tzinfo is not None:
+                        dt_val = dt_val.astimezone(target_tz)
+                    key = (dt_val.year, dt_val.month, dt_val.day, dt_val.hour)
+                    bucket_totals[key] = bucket_totals.get(key, 0) + int(row.get("revenue") or 0)
+
+                buckets: list[datetime] = []
                 current = start_dt.replace(minute=0, second=0, microsecond=0)
                 end_hour = end_dt.replace(minute=0, second=0, microsecond=0)
                 while current <= end_hour:
-                    buckets[current] = 0
+                    buckets.append(current)
                     current += timedelta(hours=1)
 
                 spans_days = start_dt.date() != end_dt.date()
-                for o in orders:
-                    if o.get("status") == "cancelled" or o.get("payment_status") != "paid":
-                        continue
-                    dt = _parse_iso(o["created_at"])
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
-                    dt_local = dt.astimezone(target_tz).replace(minute=0, second=0, microsecond=0)
-                    buckets[dt_local] = buckets.get(dt_local, 0) + (o.get("total") or 0)
-
-                sorted_hours = sorted(buckets.keys())
                 fmt = "%d.%m %H:00" if spans_days else "%H:00"
                 chart_revenue = {
-                    "labels": [h.strftime(fmt) for h in sorted_hours],
-                    "data": [buckets[h] for h in sorted_hours],
+                    "labels": [h.strftime(fmt) for h in buckets],
+                    "data": [bucket_totals.get((h.year, h.month, h.day, h.hour), 0) for h in buckets],
                 }
             else:
-                revenue_by_day: dict[str, int] = {}
-                for o in orders:
-                    if o.get("status") == "cancelled" or o.get("payment_status") != "paid":
-                        continue
-                    dt = _parse_iso(o["created_at"])
-                    if dt.tzinfo is None:
-                        dt = dt.replace(tzinfo=timezone.utc)
-                    day_key = dt.astimezone(target_tz).strftime("%Y-%m-%d")
-                    revenue_by_day[day_key] = revenue_by_day.get(day_key, 0) + (o.get("total") or 0)
-                sorted_dates = sorted(revenue_by_day.keys())
                 chart_revenue = {
-                    "labels": sorted_dates,
-                    "data": [revenue_by_day[d] for d in sorted_dates],
+                    "labels": [str(r["day_key"]) for r in rev_rows],
+                    "data": [int(r.get("revenue") or 0) for r in rev_rows],
                 }
 
-            item_counts: dict[str, int] = {}
-            for o in orders:
-                if o.get("status") == "cancelled":
-                    continue
-                for item in (o.get("items") or []):
-                    name = item.get("name_uz") or item.get("name_ru") or item.get("name_en") or item.get("id")
-                    qty = int(item.get("qty", 1))
-                    item_counts[name] = item_counts.get(name, 0) + qty
-            top_items = sorted(item_counts.items(), key=lambda kv: kv[1], reverse=True)[:5]
             chart_top_items = {
-                "labels": [i[0] for i in top_items],
-                "data": [i[1] for i in top_items],
+                "labels": [str(r["item_name"]) for r in top_rows],
+                "data": [int(r.get("qty_sum") or 0) for r in top_rows],
             }
 
-            total_users = users_all_res[0]["count"] if users_all_res else 0
-            returning_users = users_returning_res[0]["count"] if users_returning_res else 0
+            total_users = int(users_all_res[0]["count"]) if users_all_res else 0
+            returning_users = int(users_returning_res[0]["count"]) if users_returning_res else 0
             returning_percent = round((returning_users / total_users) * 100) if total_users > 0 else 0
 
             return {
@@ -878,7 +1017,7 @@ class DatabaseManager:
             logger.exception("Analytics Error: %s", e)
             raise
 
-    async def update_order_status(self, order_id: str, status: str) -> bool:
+    async def update_order_status(self, order_id: str, status: str, *, penalize_cash: bool = False) -> bool:
         if status not in VALID_ORDER_STATUSES:
             logger.warning(f"Invalid order status rejected: {status!r}")
             return False
@@ -887,16 +1026,18 @@ class DatabaseManager:
             if not order:
                 return False
 
-            current_status = order.get("status")
-            if current_status == "cancelled" and status != "cancelled":
-                return False
-            if current_status == "delivered" and status == "cancelled":
-                return False
+            current_status = str(order.get("status") or "")
+            if current_status in ("delivered", "cancelled"):
+                return current_status == status
 
             if status == "cancelled":
-                # Try atomic admin cancellation function first to revert points and coupon usage.
+                threshold = max(0, int(getattr(config, "CASH_CANCEL_BLOCK_THRESHOLD", 1) or 0))
+                block_hours = max(0, int(getattr(config, "CASH_BLOCK_DURATION_HOURS", 0) or 0))
                 try:
-                    result = await self._query("SELECT cancel_order_admin(%s) AS result", (order_id,))
+                    result = await self._query(
+                        "SELECT cancel_order_admin(%s, %s, %s, %s) AS result",
+                        (order["id"], bool(penalize_cash), threshold, block_hours),
+                    )
                     outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
                     if outcome.get("success"):
                         return True
@@ -907,6 +1048,28 @@ class DatabaseManager:
                     if all(marker not in err_str for marker in ("could not find the function", "pgrst202", "42883")):
                         logger.warning(f"cancel_order_admin function failed ({order_id}): {rpc_err}")
 
+            # Enforce strict forward-only transition atomically
+            if current_status != status:
+                curr_rank = ORDER_STATUS_RANK.get(current_status, 99)
+                new_rank = ORDER_STATUS_RANK.get(status, 99)
+                if status != "cancelled" and new_rank < curr_rank:
+                    return False
+
+            try:
+                result = await self._query(
+                    "SELECT transition_order_status_atomic(%s, %s, 'admin', 0) AS result",
+                    (order["id"], status),
+                )
+                outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+                if outcome.get("success"):
+                    return True
+                if outcome.get("error") in ("not_found", "terminal_status", "backward_transition", "invalid_status"):
+                    return False
+            except Exception as rpc_err:
+                err_str = str(rpc_err).lower()
+                if all(marker not in err_str for marker in ("could not find the function", "pgrst202", "42883")):
+                    logger.warning(f"transition_order_status_atomic failed ({order_id}): {rpc_err}")
+
             updates: dict = {"status": status}
             if (
                 status == "delivered"
@@ -916,30 +1079,74 @@ class DatabaseManager:
                 updates["payment_status"] = "paid"
                 updates["payment_confirmed_at"] = _utc_now_iso()
 
-            return bool(await self._update_rows("orders", updates, {"id": order_id}))
+            return bool(await self._update_rows("orders", updates, {"id": order["id"], "status": current_status}))
         except Exception as e:
             logger.error(f"update_order_status({order_id}, {status}) failed: {e}")
             return False
 
-    async def update_order_rating(self, order_id: str, user_id: int, rating: int) -> bool:
+    async def cancel_customer_order(self, order_id: str, user_id: int) -> dict:
+        threshold = max(0, int(getattr(config, "CASH_CANCEL_BLOCK_THRESHOLD", 1) or 0))
+        block_hours = max(0, int(getattr(config, "CASH_BLOCK_DURATION_HOURS", 0) or 0))
+        try:
+            result = await self._query(
+                "SELECT cancel_customer_order(%s, %s, %s, %s) AS result",
+                (order_id, int(user_id), threshold, block_hours),
+            )
+            outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+            if outcome:
+                return outcome
+        except Exception as rpc_err:
+            err_str = str(rpc_err).lower()
+            if any(marker in err_str for marker in ("could not find the function", "pgrst202", "42883")):
+                fallback = await self._query(
+                    "SELECT cancel_customer_order(%s, %s) AS result",
+                    (order_id, int(user_id)),
+                )
+                return fallback[0]["result"] if fallback and isinstance(fallback[0]["result"], dict) else {}
+            raise
+        return {}
+
+    async def update_order_rating_detailed(self, order_id: str, user_id: int, rating: int) -> tuple[bool, str]:
         if rating < 1 or rating > 5:
-            return False
+            return False, "invalid_rating"
         clean_id = str(order_id or "").replace("%23", "").lstrip("#")
         if not clean_id:
-            return False
+            return False, "not_found"
+        candidates = [clean_id, f"#{clean_id}"]
         try:
-            for candidate in (clean_id, f"#{clean_id}"):
-                rows = await self._update_rows(
-                    "orders",
-                    {"rating": rating},
-                    {"id": candidate, "user_id": user_id},
-                )
-                if rows:
-                    return True
-            return False
+            updated = await self._query(
+                """
+                UPDATE orders
+                SET rating = %s, updated_at = %s
+                WHERE id = ANY(%s)
+                  AND user_id = %s
+                  AND status = 'delivered'
+                  AND rating IS NULL
+                RETURNING id
+                """,
+                (int(rating), _utc_now_iso(), candidates, int(user_id)),
+            )
+            if updated:
+                return True, ""
+
+            rows = await self._query(
+                "SELECT id, status, rating FROM orders WHERE id = ANY(%s) AND user_id = %s LIMIT 1",
+                (candidates, int(user_id)),
+            )
+            if not rows:
+                return False, "not_found"
+            if rows[0].get("rating") is not None:
+                return False, "already_rated"
+            if rows[0].get("status") != "delivered":
+                return False, "not_delivered"
+            return False, "not_found"
         except Exception as e:
-            logger.error(f"update_order_rating({order_id}, {user_id}) failed: {e}")
-            return False
+            logger.error(f"update_order_rating_detailed({order_id}, {user_id}) failed: {e}")
+            return False, "error"
+
+    async def update_order_rating(self, order_id: str, user_id: int, rating: int) -> bool:
+        ok, _ = await self.update_order_rating_detailed(order_id, user_id, rating)
+        return ok
 
     # ADMIN: MENU
     async def get_all_menu(self):
@@ -972,19 +1179,39 @@ class DatabaseManager:
             "created_by": created_by,
         }
 
-    async def add_menu_item(self, data: dict, created_by: int = 0):
+    async def add_menu_item_detailed(self, data: dict, created_by: int = 0) -> tuple[dict | None, str | None, int]:
         try:
             row = self._build_menu_item_row(data, created_by=created_by)
+            category_id = str(row.get("category_id") or "").strip()
+            if not category_id:
+                return None, "Kategoriya tanlanishi shart", 400
+            try:
+                uuid.UUID(category_id)
+            except (ValueError, TypeError):
+                return None, "Kategoriya ID formati noto'g'ri", 400
+            category = await self.get_category(category_id)
+            if not category:
+                return None, "Kategoriya topilmadi", 404
             if not row.get("product_code"):
-                category = await self.get_category(row.get("category_id"))
-                cat_code = category.get("category_code", "GEN") if category else "GEN"
+                cat_code = category.get("category_code", "GEN")
                 row["product_code"] = await self.generate_product_code(cat_code)
             inserted = await self._insert_row("menu_items", row)
             self.invalidate_menu_cache()
-            return inserted
+            if not inserted:
+                return None, "Mahsulotni yaratib bo'lmadi", 500
+            return inserted, None, 200
         except Exception as e:
+            err_s = str(e).lower()
+            if "22p02" in err_s or "invalid input syntax" in err_s:
+                return None, "Noto'g'ri maydon formati", 400
+            if "23503" in err_s or "foreign key" in err_s:
+                return None, "Bog'liq kategoriya topilmadi", 404
             logger.error(f"Error add_menu_item: {e}")
-            return None
+            return None, "Failed to create item", 500
+
+    async def add_menu_item(self, data: dict, created_by: int = 0):
+        item, _, _ = await self.add_menu_item_detailed(data, created_by=created_by)
+        return item
 
     async def create_menu_item(self, data: dict, created_by: int = 0):
         return await self.add_menu_item(data, created_by=created_by)
@@ -998,11 +1225,18 @@ class DatabaseManager:
                 "badge", "is_available", "sort_order",
             }
             safe_data = {k: v for k, v in data.items() if k in allowed_keys}
+            if "image_url" in safe_data and "image_thumb_url" not in safe_data:
+                safe_data["image_thumb_url"] = safe_data["image_url"]
             if not safe_data:
+                return None
+            existing = await self.get_menu_item(item_id)
+            if not existing:
                 return None
             rows = await self._update_rows(
                 "menu_items", safe_data, {"id": item_id, "is_deleted": False}
             )
+            if rows and "image_url" in safe_data and safe_data["image_url"] != existing.get("image_url"):
+                await self.archive_active_images(item_id)
             self.invalidate_menu_cache()
             return rows[0] if rows else None
         except Exception as e:
@@ -1011,13 +1245,28 @@ class DatabaseManager:
 
     async def delete_menu_item(self, item_id: str):
         try:
+            active_imgs = await self._query(
+                "SELECT id, storage_path, thumb_path, image_url, thumb_url FROM menu_item_images WHERE menu_item_id = %s AND is_deleted = FALSE",
+                (item_id,),
+            )
             rows = await self._update_rows(
                 "menu_items",
                 {"is_deleted": True, "deleted_at": _utc_now_iso(), "is_available": False},
                 {"id": item_id, "is_deleted": False},
             )
+            if not rows:
+                return False
+            await self._query(
+                "UPDATE menu_item_images SET is_active = FALSE, is_deleted = TRUE, is_archived = TRUE, archived_at = %s WHERE menu_item_id = %s AND is_deleted = FALSE",
+                (_utc_now_iso(), item_id),
+            )
             self.invalidate_menu_cache()
-            return bool(rows)
+            try:
+                from bot.services.image_service import ImageService
+                await ImageService.cleanup_menu_item_storage(active_imgs)
+            except Exception as exc:
+                logger.warning("Storage cleanup failed during delete_menu_item(%s): %s", item_id, exc)
+            return True
         except Exception as e:
             logger.error(f"Error delete_menu_item: {e}")
             return False
@@ -1104,6 +1353,160 @@ class DatabaseManager:
             logger.error(f"get_active_order_transaction({order_id}, {provider}) failed: {e}")
             return None
 
+    async def get_active_order_transaction_any_provider(self, order_id: str, exclude_provider: str | None = None) -> dict | None:
+        try:
+            if exclude_provider:
+                rows = await self._query(
+                    """
+                    SELECT * FROM payment_transactions
+                    WHERE order_id = %s AND provider <> %s
+                      AND status = ANY(%s)
+                    LIMIT 1
+                    """,
+                    (order_id, exclude_provider, ["created", "prepared", "paid"]),
+                )
+            else:
+                rows = await self._query(
+                    """
+                    SELECT * FROM payment_transactions
+                    WHERE order_id = %s AND status = ANY(%s)
+                    LIMIT 1
+                    """,
+                    (order_id, ["created", "prepared", "paid"]),
+                )
+            return rows[0] if rows else None
+        except Exception as e:
+            logger.error(f"get_active_order_transaction_any_provider({order_id}) failed: {e}")
+            return None
+
+    async def prepare_click_transaction_atomic(
+        self,
+        order_id: str,
+        click_trans_id: str,
+        amount: int,
+        merchant_prepare_id: str,
+        raw_payload: dict | None = None,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT prepare_click_transaction_atomic(%s, %s, %s, %s, %s) AS result",
+            (order_id, str(click_trans_id), int(amount), str(merchant_prepare_id), Jsonb(raw_payload or {})),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def cancel_click_transaction_atomic(
+        self,
+        click_trans_id: str,
+        cancel_reason: int,
+        raw_payload: dict | None = None,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT cancel_click_transaction_atomic(%s, %s, %s) AS result",
+            (str(click_trans_id), int(cancel_reason), Jsonb(raw_payload or {})),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def create_payme_transaction_atomic(
+        self,
+        order_id: str,
+        trans_id: str,
+        amount_tiyin: int,
+        time_ms: int,
+        raw_payload: dict | None = None,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT create_payme_transaction_atomic(%s, %s, %s, %s, %s) AS result",
+            (order_id, str(trans_id), int(amount_tiyin), int(time_ms), Jsonb(raw_payload or {})),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def complete_payment_atomic(
+        self,
+        provider: str,
+        transaction_id: str,
+        *,
+        expected_order_id: str | None = None,
+        merchant_prepare_id: str | None = None,
+        expected_amount: int | None = None,
+        now_ms: int | None = None,
+        raw_payload: dict | None = None,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT complete_payment_atomic(%s, %s, %s, %s, %s, %s, %s) AS result",
+            (
+                provider,
+                str(transaction_id),
+                expected_order_id,
+                merchant_prepare_id,
+                expected_amount,
+                now_ms,
+                Jsonb(raw_payload) if raw_payload is not None else None,
+            ),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def cancel_payme_transaction_atomic(
+        self,
+        trans_id: str,
+        reason: int,
+        now_ms: int | None = None,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT cancel_payme_transaction_atomic(%s, %s, %s) AS result",
+            (str(trans_id), int(reason), now_ms),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def expire_stale_pending_orders(self, ttl_minutes: int = 30) -> int:
+        try:
+            rows = await self._query(
+                "SELECT expire_stale_pending_orders(%s) AS expired",
+                (max(5, int(ttl_minutes or 30)),),
+            )
+            return int(rows[0]["expired"] or 0) if rows else 0
+        except Exception as e:
+            logger.debug(f"expire_stale_pending_orders skipped: {e}")
+            return 0
+
+    async def set_user_cash_restriction(
+        self,
+        user_id: int,
+        restricted: bool,
+        *,
+        admin_id: int = 0,
+        admin_role: str = "admin",
+        reason: str | None = None,
+        block_hours: int = 0,
+    ) -> dict:
+        rows = await self._query(
+            "SELECT set_user_cash_restriction_atomic(%s, %s, %s, %s, %s, %s) AS result",
+            (int(user_id), bool(restricted), int(admin_id or 0), str(admin_role or "admin"), reason, int(block_hours or 0)),
+        )
+        return rows[0]["result"] if rows and isinstance(rows[0]["result"], dict) else {}
+
+    async def log_admin_audit(
+        self,
+        actor_id: int,
+        actor_role: str,
+        action: str,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        details: dict | None = None,
+    ) -> None:
+        try:
+            await self._insert_row(
+                "admin_audit_logs",
+                {
+                    "actor_id": int(actor_id or 0),
+                    "actor_role": str(actor_role or "unknown"),
+                    "action": str(action),
+                    "target_type": target_type,
+                    "target_id": str(target_id) if target_id is not None else None,
+                    "details": details or {},
+                },
+            )
+        except Exception as e:
+            logger.debug("admin_audit_logs insert skipped: %s", e)
+
     async def create_payment_transaction(self, data: dict) -> dict | None:
         try:
             return await self._insert_row("payment_transactions", data)
@@ -1148,8 +1551,33 @@ class DatabaseManager:
             logger.error(f"mark_order_payment_cancelled({order_id}) failed: {e}")
             return False
 
-    async def _set_order_payment_status(self, order_id: str, admin_id: int, payment_status: str, op_name: str) -> bool:
+    async def _set_order_payment_status(self, order_id: str, admin_id: int, payment_status: str, op_name: str) -> tuple[bool, str | None]:
         try:
+            result = await self._query(
+                "SELECT set_cash_payment_status_atomic(%s, %s, %s) AS result",
+                (order_id, int(admin_id or 0), payment_status),
+            )
+            outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+            if outcome.get("success"):
+                return True, None
+            return False, str(outcome.get("error") or "failed")
+        except Exception as rpc_err:
+            err_str = str(rpc_err).lower()
+            if all(marker not in err_str for marker in ("could not find the function", "pgrst202", "42883")):
+                logger.exception("%s(%s) failed", op_name, order_id)
+                raise
+
+        try:
+            order = await self.get_order_by_id(order_id)
+            if not order:
+                return False, "not_found"
+            if order.get("status") == "cancelled":
+                return False, "order_cancelled"
+            if str(order.get("payment_method") or "cash").lower() != "cash":
+                return False, "online_payment_managed_by_gateway"
+            if order.get("payment_status") == "paid" and payment_status == "rejected":
+                return False, "already_paid"
+
             confirmed_by = None
             if admin_id > 0:
                 admin_rows = await self._query("SELECT id FROM users WHERE id = %s LIMIT 1", (admin_id,))
@@ -1163,17 +1591,25 @@ class DatabaseManager:
                     "payment_confirmed_by": confirmed_by,
                     "payment_confirmed_at": _utc_now_iso(),
                 },
-                {"id": order_id},
+                {"id": order["id"]},
             )
-            return bool(rows)
+            return bool(rows), None
         except Exception:
             logger.exception("%s(%s) failed", op_name, order_id)
             raise
 
     async def confirm_payment(self, order_id: str, admin_id: int) -> bool:
+        ok, _ = await self._set_order_payment_status(order_id, admin_id, "paid", "confirm_payment")
+        return ok
+
+    async def confirm_payment_detailed(self, order_id: str, admin_id: int) -> tuple[bool, str | None]:
         return await self._set_order_payment_status(order_id, admin_id, "paid", "confirm_payment")
 
     async def reject_payment(self, order_id: str, admin_id: int) -> bool:
+        ok, _ = await self._set_order_payment_status(order_id, admin_id, "rejected", "reject_payment")
+        return ok
+
+    async def reject_payment_detailed(self, order_id: str, admin_id: int) -> tuple[bool, str | None]:
         return await self._set_order_payment_status(order_id, admin_id, "rejected", "reject_payment")
 
     # ADMIN: COURIERS
@@ -1329,10 +1765,28 @@ class DatabaseManager:
         if status not in ("delivering", "delivered"):
             return False
         try:
+            try:
+                result = await self._query(
+                    "SELECT transition_order_status_atomic(%s, %s, 'courier', %s) AS result",
+                    (order_id, status, int(courier_id)),
+                )
+                outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+                if outcome.get("success"):
+                    return True
+                if outcome.get("error") in ("not_found", "not_assigned", "terminal_status", "backward_transition", "forbidden_transition"):
+                    return False
+            except Exception as rpc_err:
+                err_str = str(rpc_err).lower()
+                if all(marker not in err_str for marker in ("could not find the function", "pgrst202", "42883")):
+                    logger.warning(f"transition_order_status_atomic (courier) failed ({order_id}): {rpc_err}")
+
             order = await self.get_order_by_id(order_id)
             if not order or int(order.get("courier_id") or 0) != int(courier_id):
                 return False
-            if order.get("status") in ("delivered", "cancelled"):
+            current_status = str(order.get("status") or "")
+            if current_status in ("delivered", "cancelled"):
+                return False
+            if ORDER_STATUS_RANK.get(status, 99) < ORDER_STATUS_RANK.get(current_status, 99):
                 return False
 
             updates: dict = {"status": status}
@@ -1347,15 +1801,16 @@ class DatabaseManager:
             rows = await self._query(
                 """
                 UPDATE orders SET status = %s, payment_status = %s, payment_confirmed_at = %s
-                WHERE id = %s AND courier_id = %s AND status NOT IN ('delivered', 'cancelled')
+                WHERE id = %s AND courier_id = %s AND status = %s AND status NOT IN ('delivered', 'cancelled')
                 RETURNING id
                 """,
                 (
                     updates.get("status"),
                     updates.get("payment_status", order.get("payment_status")),
                     updates.get("payment_confirmed_at", order.get("payment_confirmed_at")),
-                    order_id,
+                    order["id"],
                     courier_id,
+                    current_status,
                 ),
             )
             return bool(rows)
@@ -1385,15 +1840,87 @@ class DatabaseManager:
             return []
 
     async def get_all_active_user_ids(self) -> list[int]:
-        """Fetches ALL unblocked Telegram user IDs (> 0) across all pages for full broadcast delivery."""
+        """Fetches ALL unblocked, reachable Telegram user IDs (> 0) for broadcasts."""
         try:
             rows = await self._query(
-                "SELECT id FROM users WHERE id > 0 AND is_blocked = FALSE ORDER BY id"
+                "SELECT id FROM users WHERE id > 0 AND is_blocked = FALSE AND COALESCE(bot_blocked, FALSE) = FALSE ORDER BY id"
             )
             return [int(r["id"]) for r in rows if r.get("id") is not None and int(r["id"]) > 0]
         except Exception as e:
             logger.error(f"get_all_active_user_ids failed: {e}")
             return []
+
+    async def mark_user_bot_blocked(self, user_id: int, blocked: bool = True) -> bool:
+        try:
+            rows = await self._update_rows("users", {"bot_blocked": bool(blocked)}, {"id": int(user_id)})
+            return bool(rows)
+        except Exception as e:
+            logger.debug("mark_user_bot_blocked(%s) skipped: %s", user_id, e)
+            return False
+
+    async def create_broadcast_job(self, message: str, created_by: int, total_users: int) -> dict | None:
+        try:
+            return await self._insert_row(
+                "broadcast_jobs",
+                {
+                    "id": str(uuid.uuid4()),
+                    "created_by": int(created_by or 0),
+                    "message": str(message),
+                    "total_users": int(total_users or 0),
+                    "sent_count": 0,
+                    "failed_count": 0,
+                    "blocked_count": 0,
+                    "last_user_id": 0,
+                    "status": "running",
+                },
+            )
+        except Exception as e:
+            logger.warning("create_broadcast_job skipped: %s", e)
+            return None
+
+    async def update_broadcast_job(self, job_id: str, updates: dict) -> bool:
+        if not job_id:
+            return False
+        try:
+            payload = {**updates, "updated_at": _utc_now_iso()}
+            rows = await self._update_rows("broadcast_jobs", payload, {"id": str(job_id)})
+            return bool(rows)
+        except Exception as e:
+            logger.debug("update_broadcast_job(%s) skipped: %s", job_id, e)
+            return False
+
+    async def get_recent_broadcast_jobs(self, limit: int = 5) -> list[dict]:
+        try:
+            return await self._query(
+                "SELECT * FROM broadcast_jobs ORDER BY created_at DESC LIMIT %s",
+                (max(1, min(int(limit), 20)),),
+            )
+        except Exception as e:
+            logger.debug("get_recent_broadcast_jobs skipped: %s", e)
+            return []
+
+    async def get_stale_new_orders(self, threshold_minutes: int = 10) -> list[dict]:
+        try:
+            cutoff = (datetime.now(timezone.utc) - timedelta(minutes=max(1, int(threshold_minutes)))).isoformat()
+            return await self._query(
+                """
+                SELECT id, user_id, total, customer_name, customer_phone, delivery_address, created_at
+                FROM orders
+                WHERE status = 'new' AND sla_alerted_at IS NULL AND created_at <= %s
+                ORDER BY created_at ASC
+                LIMIT 20
+                """,
+                (cutoff,),
+            )
+        except Exception as e:
+            logger.debug("get_stale_new_orders skipped: %s", e)
+            return []
+
+    async def mark_order_sla_alerted(self, order_id: str) -> None:
+        try:
+            await self._update_rows("orders", {"sla_alerted_at": _utc_now_iso()}, {"id": order_id})
+        except Exception as e:
+            logger.debug("mark_order_sla_alerted(%s) skipped: %s", order_id, e)
 
     # WEB AUTH NONCES (Stage 1 Telegram deep-link phone verification)
     async def create_web_auth_nonce(self, row: dict) -> dict | None:
@@ -1524,13 +2051,34 @@ class DatabaseManager:
             logger.error(f"create_coupon({data!r}) failed: {e}")
             return None
 
-    async def delete_coupon(self, coupon_id: str):
+    async def update_coupon(self, coupon_id: str, updates: dict) -> dict | None:
+        try:
+            allowed = {"is_active", "max_uses", "min_order_amount", "discount_value", "discount_type", "valid_from", "valid_until"}
+            clean = {k: v for k, v in updates.items() if k in allowed}
+            if not clean:
+                return None
+            rows = await self._update_rows("coupons", clean, {"id": coupon_id})
+            return rows[0] if rows else None
+        except Exception as e:
+            logger.error(f"update_coupon({coupon_id}) failed: {e}")
+            return None
+
+    async def delete_coupon_detailed(self, coupon_id: str) -> tuple[bool, str | None]:
         try:
             rows = await self._query("DELETE FROM coupons WHERE id = %s RETURNING id", (coupon_id,))
-            return bool(rows)
+            if rows:
+                return True, None
+            return False, "not_found"
         except Exception as e:
+            err_s = str(e).lower()
+            if "23503" in err_s or "foreign key" in err_s or "coupon_usage" in err_s:
+                return False, "in_use"
             logger.error(f"delete_coupon({coupon_id}) failed: {e}")
-            return False
+            return False, "error"
+
+    async def delete_coupon(self, coupon_id: str):
+        ok, _ = await self.delete_coupon_detailed(coupon_id)
+        return ok
 
     # CATEGORY FOUNDATION API
     async def get_categories(self, active_only: bool = False):

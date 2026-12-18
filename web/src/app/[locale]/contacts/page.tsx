@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowUpRight, Clock3, MapPin, Phone } from 'lucide-react';
 import { BurgerMark } from '@/components/BurgerMark';
-import { fetchPublicConfig, sanitizeExternalHref } from '@/lib/api';
+import { fetchPublicConfigSafe, sanitizeExternalHref } from '@/lib/api';
 import { getMessages, isLocale, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
@@ -33,7 +33,7 @@ export default async function ContactsPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
   const contacts = config.contacts;
   const instagramUrl = sanitizeExternalHref(contacts.instagram_url);
   const telegramUrl = sanitizeExternalHref(contacts.telegram_bot_url);

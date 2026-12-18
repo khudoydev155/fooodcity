@@ -14,8 +14,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
+import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
+import { Skeleton } from './ui/skeleton';
 import { useCart } from '@/context/CartContext';
 import { getMenuImage, type PublicConfig } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
@@ -27,13 +29,13 @@ function CartSkeleton() {
       <div className="space-y-3 lg:col-span-7">
         {[0, 1, 2].map((idx) => (
           <Card key={idx} className="flex items-center gap-4 p-4">
-            <div className="fc-skeleton h-20 w-20 shrink-0 rounded-2xl" />
+            <Skeleton className="h-20 w-20 shrink-0 rounded-2xl" />
             <div className="flex-1 space-y-2.5">
-              <div className="fc-skeleton h-4 w-2/3 rounded-lg" />
-              <div className="fc-skeleton h-3 w-1/3 rounded-lg" />
+              <Skeleton className="h-4 w-2/3 rounded-lg" />
+              <Skeleton className="h-3 w-1/3 rounded-lg" />
               <div className="flex items-center justify-between pt-1">
-                <div className="fc-skeleton h-9 w-28 rounded-xl" />
-                <div className="fc-skeleton h-4 w-20 rounded-lg" />
+                <Skeleton className="h-9 w-28 rounded-xl" />
+                <Skeleton className="h-4 w-20 rounded-lg" />
               </div>
             </div>
           </Card>
@@ -41,10 +43,10 @@ function CartSkeleton() {
       </div>
       <div className="lg:col-span-5">
         <Card className="space-y-4 p-6">
-          <div className="fc-skeleton h-4 w-1/2 rounded-lg" />
-          <div className="fc-skeleton h-4 w-full rounded-lg" />
-          <div className="fc-skeleton h-8 w-full rounded-xl" />
-          <div className="fc-skeleton h-12 w-full rounded-2xl" />
+          <Skeleton className="h-4 w-1/2 rounded-lg" />
+          <Skeleton className="h-4 w-full rounded-lg" />
+          <Skeleton className="h-8 w-full rounded-xl" />
+          <Skeleton className="h-12 w-full rounded-2xl" />
         </Card>
       </div>
     </div>
@@ -128,13 +130,10 @@ export function CartPageView({
           </div>
         ) : null}
         {syncError ? (
-          <div
-            role="alert"
-            className="flex items-center gap-2.5 rounded-2xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-bold text-[var(--text)]"
-          >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" aria-hidden="true" />
+          <Alert variant="destructive" className="items-center font-bold text-[var(--text)]">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[var(--primary-text)]" aria-hidden="true" />
             <span>{t.cart.syncError}</span>
-          </div>
+          </Alert>
         ) : null}
 
         {syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0) ? (
@@ -319,13 +318,10 @@ export function CartPageView({
             </div>
 
             {!config.is_active ? (
-              <div
-                role="alert"
-                className="rounded-2xl border border-[var(--primary)]/30 bg-[var(--primary)]/10 p-4 text-xs font-bold text-[var(--primary-text)]"
-              >
+              <Alert variant="destructive" className="flex-col gap-1 font-bold">
                 <p className="font-black">{ct.storeClosedTitle}</p>
-                <p className="mt-1">{config.disabled_message || ct.storeClosedFallback}</p>
-              </div>
+                <p>{config.disabled_message || ct.storeClosedFallback}</p>
+              </Alert>
             ) : null}
 
             <div className="flex flex-col gap-2.5">

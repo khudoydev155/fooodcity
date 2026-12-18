@@ -8,8 +8,8 @@ import { Header } from '@/components/Header';
 import { MobileCartBar } from '@/components/MobileCartBar';
 import { PageTransition } from '@/components/PageTransition';
 import { CartProvider } from '@/context/CartContext';
-import { fetchPublicConfig, getSiteUrl } from '@/lib/api';
-import { getMessages, isLocale, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { fetchPublicConfigSafe, getSiteUrl } from '@/lib/api';
+import { getMessages, isLocale, resolveBrandName, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates, buildRestaurantJsonLd } from '@/lib/seo';
 
 const nunito = Nunito({
@@ -43,8 +43,8 @@ export async function generateMetadata({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
-  const siteName = config.site_name || 'Food City';
+  const config = await fetchPublicConfigSafe();
+  const siteName = resolveBrandName(config.site_name);
 
   return {
     metadataBase: new URL(getSiteUrl()),
@@ -84,7 +84,7 @@ export default async function LocaleLayout({
     notFound();
   }
   const locale: Locale = rawLocale;
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
   const jsonLd = buildRestaurantJsonLd(config, locale);
 
   return (
@@ -100,7 +100,7 @@ export default async function LocaleLayout({
       </head>
       <body className="flex min-h-dvh flex-col">
         <CartProvider>
-          <Header locale={locale} siteName={config.site_name} />
+          <Header locale={locale} siteName={resolveBrandName(config.site_name)} />
           <main id="main-content" className="flex-1 pb-20 md:pb-0">
             <PageTransition>{children}</PageTransition>
           </main>

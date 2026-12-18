@@ -1,7 +1,69 @@
 .promo-admin {
-  width: min(1500px, 100%);
+  width: 100%;
   margin: 0 auto;
-  padding: 30px clamp(16px, 3vw, 38px) 48px;
+  padding: 0 0 36px;
+}
+
+.promo-visibility-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.promo-visibility-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card-bg);
+  backdrop-filter: blur(18px);
+}
+
+.promo-visibility-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.promo-visibility-info > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.promo-visibility-info strong {
+  font-size: 14px;
+  color: var(--white);
+}
+
+.promo-visibility-info small {
+  font-size: 12px;
+  color: var(--gray);
+  line-height: 1.35;
+}
+
+.promo-visibility-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+}
+
+.promo-visibility-icon.story {
+  color: #FF7B80;
+  background: rgba(217, 38, 44, 0.16);
+}
+
+.promo-visibility-icon.banner {
+  color: #F4A900;
+  background: rgba(244, 169, 0, 0.16);
 }
 
 .promo-admin-header,
@@ -41,7 +103,7 @@
 .promo-editor-heading { gap: 12px; margin-bottom: 22px; }
 .promo-editor-heading h2,
 .promo-library-heading h2 { margin: 0 0 4px; font-size: 18px; }
-.promo-editor-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; color: var(--primary); background: rgba(255, 107, 0, 0.13); }
+.promo-editor-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 14px; color: var(--primary); background: rgba(217, 38, 44, 0.15); }
 .promo-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .promo-field { display: grid; gap: 7px; margin-bottom: 14px; color: var(--gray); font-size: 12px; font-weight: 700; }
 .promo-field > span { display: flex; justify-content: space-between; gap: 12px; }
@@ -60,7 +122,7 @@
 }
 .promo-field input:focus,
 .promo-field select:focus,
-.promo-locale-row input:focus { border-color: rgba(255, 107, 0, 0.8); }
+.promo-locale-row input:focus { border-color: rgba(217, 38, 44, 0.85); }
 .promo-field select option { color: #111; }
 .promo-file-input { padding: 8px !important; }
 .promo-image-preview { position: relative; width: 100%; margin: -2px 0 18px; border: 1px solid var(--border); border-radius: 14px; background-position: center; background-size: cover; }

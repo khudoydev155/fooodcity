@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ImagePlus, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { Image as ImageIcon, ImagePlus, Layers, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut, apiUploadPromotionImage } from './api';
 import type { AdminCtx } from './types';
 import './promotions.css';
@@ -21,6 +21,7 @@ interface PromoRecord {
 }
 
 type PromoDraft = Omit<PromoRecord, 'id'>;
+type KindFilter = 'all' | 'banner' | 'story';
 
 const emptyDraft = (): PromoDraft => ({
   kind: 'banner',
@@ -44,7 +45,10 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
   const [draft, setDraft] = useState<PromoDraft>(emptyDraft);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [bulkBusyKind, setBulkBusyKind] = useState<'story' | 'banner' | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [previewUrl, setPreviewUrl] = useState('');
 
   useEffect(() => {
@@ -119,12 +123,36 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
   }
 
   async function toggleActive(promo: PromoRecord): Promise<void> {
+    setTogglingId(promo.id);
+    setRecords(prev => prev.map(item => item.id === promo.id ? { ...item, is_active: !promo.is_active } : item));
     try {
       await apiPut(`/api/admin/promotions/${promo.id}`, { ...promo, is_active: !promo.is_active });
-      ctx.showToast(promo.is_active ? 'Promo yashirildi' : 'Promo faollashtirildi', 'success');
-      await loadPromotions();
+      ctx.showToast(promo.is_active ? 'O‘chirib qo‘yildi' : 'Yoqildi', 'success');
     } catch (error) {
+      setRecords(prev => prev.map(item => item.id === promo.id ? { ...item, is_active: promo.is_active } : item));
       ctx.showToast(error instanceof Error ? error.message : 'Holatni yangilab bo‘lmadi', 'error');
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function toggleKindVisibility(kind: 'story' | 'banner', enable: boolean): Promise<void> {
+    const targets = records.filter(item => item.kind === kind && item.is_active !== enable);
+    if (targets.length === 0) return;
+
+    setBulkBusyKind(kind);
+    setRecords(prev => prev.map(item => item.kind === kind ? { ...item, is_active: enable } : item));
+    try {
+      await Promise.all(
+        targets.map(item => apiPut(`/api/admin/promotions/${item.id}`, { ...item, is_active: enable }))
+      );
+      const label = kind === 'story' ? 'Barcha storylar' : 'Barcha bannerlar';
+      ctx.showToast(enable ? `${label} yoqildi` : `${label} o‘chirildi`, 'success');
+    } catch (error) {
+      await loadPromotions();
+      ctx.showToast(error instanceof Error ? error.message : 'Holatni yangilab bo‘lmadi', 'error');
+    } finally {
+      setBulkBusyKind(null);
     }
   }
 
@@ -143,26 +171,84 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
     }
   }
 
-  const sorted = [...records].sort((a, b) =>
-    a.kind.localeCompare(b.kind) || a.sort_order - b.sort_order
-  );
+  const stories = records.filter(item => item.kind === 'story');
+  const banners = records.filter(item => item.kind === 'banner');
+  const activeStoriesCount = stories.filter(item => item.is_active).length;
+  const activeBannersCount = banners.filter(item => item.is_active).length;
+
+  const sorted = [...records]
+    .filter(item => kindFilter === 'all' || item.kind === kindFilter)
+    .sort((a, b) => a.kind.localeCompare(b.kind) || a.sort_order - b.sort_order);
 
   return (
     <div className="promo-admin">
       <div className="page-header-container">
         <div className="page-header-left">
           <div className="page-header-title">
-            <span>🖼</span>
+            <ImageIcon size={22} aria-hidden="true" />
             <span>Stories & Bannerlar</span>
           </div>
           <div className="page-header-subtitle">
-            Mijoz mini app bosh sahifasidagi vizual hikoyalar va aksiya bannerlari
+            Mijoz mini app va saytdagi hikoyalar hamda aksiya bannerlarini yoqish/o‘chirish va tahrirlash
           </div>
         </div>
         <div className="page-header-right">
           <button className="btn btn-outline sm" onClick={() => void loadPromotions()} disabled={loading}>
-            <RefreshCw size={14} /> Yangilash
+            <RefreshCw size={14} aria-hidden="true" /> Yangilash
           </button>
+        </div>
+      </div>
+
+      {/* Section-level On/Off Controls */}
+      <div className="promo-visibility-grid">
+        <div className="promo-visibility-card">
+          <div className="promo-visibility-info">
+            <span className="promo-visibility-icon story"><Sparkles size={18} aria-hidden="true" /></span>
+            <div>
+              <strong>Storylar bo‘limi</strong>
+              <small>
+                {stories.length === 0
+                  ? 'Hozircha story qo‘shilmagan'
+                  : activeStoriesCount > 0
+                    ? `${activeStoriesCount} / ${stories.length} ta story Mini App’da ko‘rinmoqda`
+                    : 'Barcha storylar o‘chirilgan — Mini App’da yashirilgan'}
+              </small>
+            </div>
+          </div>
+          <label className="switch" title="Barcha storylarni yoqish yoki o‘chirish">
+            <input
+              type="checkbox"
+              checked={activeStoriesCount > 0}
+              disabled={stories.length === 0 || bulkBusyKind === 'story'}
+              onChange={e => void toggleKindVisibility('story', e.target.checked)}
+            />
+            <span className="slider"></span>
+          </label>
+        </div>
+
+        <div className="promo-visibility-card">
+          <div className="promo-visibility-info">
+            <span className="promo-visibility-icon banner"><Layers size={18} aria-hidden="true" /></span>
+            <div>
+              <strong>Bannerlar bo‘limi</strong>
+              <small>
+                {banners.length === 0
+                  ? 'Hozircha banner qo‘shilmagan'
+                  : activeBannersCount > 0
+                    ? `${activeBannersCount} / ${banners.length} ta banner bosh sahifada faol`
+                    : 'Barcha bannerlar o‘chirilgan — Mini App’da yashirilgan'}
+              </small>
+            </div>
+          </div>
+          <label className="switch" title="Barcha bannerlarni yoqish yoki o‘chirish">
+            <input
+              type="checkbox"
+              checked={activeBannersCount > 0}
+              disabled={banners.length === 0 || bulkBusyKind === 'banner'}
+              onChange={e => void toggleKindVisibility('banner', e.target.checked)}
+            />
+            <span className="slider"></span>
+          </label>
         </div>
       </div>
 
@@ -193,9 +279,18 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
           </div>
 
           <label className="promo-field">
-            <span>Rasm <small>JPG, PNG yoki WEBP · 12 MB gacha</small></span>
+            <span>Rasm <small>JPG, PNG yoki WEBP · 10 MB gacha</small></span>
             <input className="promo-file-input" type="file" accept="image/jpeg,image/png,image/webp"
-              onChange={e => setImageFile(e.target.files?.[0] || null)} />
+              onChange={e => {
+                const f = e.target.files?.[0] || null;
+                if (f && f.size > 10 * 1024 * 1024) {
+                  ctx.showToast("Rasm hajmi 10 MB dan kichik bo'lishi kerak", 'error');
+                  e.target.value = '';
+                  setImageFile(null);
+                  return;
+                }
+                setImageFile(f);
+              }} />
           </label>
           {(previewUrl || draft.image_url) && (
             <div className={`promo-image-preview ${draft.kind}`} style={{ backgroundImage: `url("${previewUrl || draft.image_url}")` }}>
@@ -227,7 +322,7 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
           <label className="promo-active-toggle">
             <input type="checkbox" checked={draft.is_active}
               onChange={e => setDraft({ ...draft, is_active: e.target.checked })} />
-            <span>Mini App’da ko‘rsatilsin</span>
+            <span>Mini App va saytda ko‘rsatilsin</span>
           </label>
 
           <div className="promo-form-actions">
@@ -243,6 +338,19 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
             <div><h2>Joylangan kontent</h2><p>{records.length} ta promo · faollar bosh sahifada ko‘rinadi</p></div>
             <span>{records.filter(item => item.is_active).length} faol</span>
           </div>
+
+          <div className="tabs" style={{ marginTop: 14, marginBottom: 4 }}>
+            <button type="button" className={`tab${kindFilter === 'all' ? ' active' : ''}`} onClick={() => setKindFilter('all')}>
+              Barchasi <span className="tab-badge">{records.length}</span>
+            </button>
+            <button type="button" className={`tab${kindFilter === 'banner' ? ' active' : ''}`} onClick={() => setKindFilter('banner')}>
+              Bannerlar <span className="tab-badge">{banners.length}</span>
+            </button>
+            <button type="button" className={`tab${kindFilter === 'story' ? ' active' : ''}`} onClick={() => setKindFilter('story')}>
+              Storylar <span className="tab-badge">{stories.length}</span>
+            </button>
+          </div>
+
           {loading ? (
             <div className="promo-state">Kontent yuklanmoqda...</div>
           ) : loadError ? (
@@ -262,11 +370,18 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
                       <span>#{promo.sort_order}</span>
                     </div>
                     <strong>{promo.title_uz}</strong>
-                    <small>{promo.is_active ? 'Faol' : 'Yashirilgan'}</small>
+                    <small>{promo.is_active ? 'Faol (ko‘rinmoqda)' : 'O‘chirilgan'}</small>
                   </div>
                   <div className="promo-record-actions">
-                    <button className="promo-icon-btn" title={promo.is_active ? 'Yashirish' : 'Faollashtirish'}
-                      onClick={() => void toggleActive(promo)}>{promo.is_active ? '●' : '○'}</button>
+                    <label className="switch" title={promo.is_active ? 'O‘chirish' : 'Yoqish'} style={{ marginRight: 6 }}>
+                      <input
+                        type="checkbox"
+                        checked={promo.is_active}
+                        disabled={togglingId === promo.id}
+                        onChange={() => void toggleActive(promo)}
+                      />
+                      <span className="slider"></span>
+                    </label>
                     <button className="promo-icon-btn" title="Tahrirlash" onClick={() => editPromo(promo)}><Pencil size={16} /></button>
                     <button className="promo-icon-btn danger" title="O‘chirish" disabled={deletingId === promo.id}
                       onClick={() => void deletePromo(promo)}><Trash2 size={16} /></button>

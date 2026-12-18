@@ -357,4 +357,90 @@ describe('CheckoutPageView quote + auth + order flow (mocked API)', () => {
       await screen.findByRole('button', { name: /Place order • 72 000 UZS/i }, { timeout: 2000 }),
     ).toBeInTheDocument();
   });
+
+  it('disables Cash option and auto-switches to Click when cash_restricted is true', async () => {
+    window.localStorage.setItem(
+      'foodcity-web-cart-v1',
+      JSON.stringify([
+        {
+          id: 'item-1',
+          name_uz: 'Tovuq Lavash',
+          name_en: 'Chicken Lavash',
+          price: 32000,
+          qty: 1,
+          is_available: true,
+        },
+      ]),
+    );
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/session/me')) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            user: {
+              id: 777001,
+              full_name: 'Ali',
+              phone: '+998901234567',
+              loyalty_points: 100,
+              cash_restricted: true,
+              cash_cancelled_count: 1,
+              cash_restricted_reason: 'Naqd buyurtma bekor qilingan',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/api/menu')) {
+        return new Response(
+          JSON.stringify([{ id: 'item-1', category_id: 'cat-1', name_uz: 'Tovuq Lavash', name_en: 'Chicken Lavash', price: 32000, is_available: true }]),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/api/session/quote')) {
+        return new Response(
+          JSON.stringify({
+            items: [{ id: 'item-1', name_uz: 'Tovuq Lavash', price: 32000, qty: 1 }],
+            subtotal: 32000,
+            delivery_fee: 0,
+            fulfillment_mode: 'pickup',
+            coupon_code: null,
+            coupon_discount: 0,
+            coupon_valid: false,
+            coupon_error: null,
+            points_available: 100,
+            points_max_redeemable: 100,
+            points_used: 0,
+            points_used_uzs: 0,
+            points_earned: 32,
+            total: 32000,
+            cash_restricted: true,
+            cash_restricted_reason: 'Naqd buyurtma bekor qilingan',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <CartProvider>
+        <CheckoutPageView
+          locale="en"
+          config={sampleConfig}
+          initialPaymentMethods={{ cash: true, click: true, payme: false }}
+        />
+      </CartProvider>,
+    );
+
+    expect(await screen.findByText('Phone verified')).toBeInTheDocument();
+    const cashRadio = screen.getByRole('radio', { name: /Cash/i });
+    const clickRadio = screen.getByRole('radio', { name: /Click/i });
+    await waitFor(() => {
+      expect(cashRadio).toBeDisabled();
+      expect(clickRadio).toHaveAttribute('aria-checked', 'true');
+    });
+    expect(screen.getByText('Naqd buyurtma bekor qilingan')).toBeInTheDocument();
+  });
 });

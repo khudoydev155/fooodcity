@@ -2,7 +2,8 @@ import asyncio
 import html
 import logging
 from aiohttp import web
-from bot.api.router import get_verified_user_id, routes, verify_admin_token
+from bot.api.router import get_verified_user_id, require_admin_role, routes
+from bot.api.security import get_app_bot
 from bot.config import config
 from bot.database import db
 from bot.services.payment_service import ClickError, PaymentService
@@ -38,7 +39,7 @@ async def _parse_request_data(request: web.Request) -> dict:
 
 
 async def _notify_payment_success(app: web.Application, order: dict, provider: str, amount: int):
-    bot = app.get("bot")
+    bot = get_app_bot(app)
     if not bot or not order:
         return
 
@@ -71,6 +72,40 @@ async def _notify_payment_success(app: web.Application, order: dict, provider: s
             await bot.send_message(user_id, customer_text, parse_mode="HTML")
         except Exception as e:
             logger.warning(f"Mijozga ({user_id}) to'lov xabarini yuborishda xato: {e}")
+
+
+async def _notify_payment_refunded(app: web.Application, order: dict, provider: str, amount: int):
+    bot = get_app_bot(app)
+    if not bot or not order:
+        return
+
+    order_id = order.get("id")
+    user_id = order.get("user_id")
+    provider_name = "Click" if provider == "click" else "Payme"
+
+    if config.ADMIN_CHAT_ID:
+        admin_text = (
+            f"⚠️ <b>To'lov bekor qilindi / qaytarildi ({provider_name})!</b>\n\n"
+            f"🔖 Buyurtma: <b>#{html.escape(str(order_id))}</b>\n"
+            f"💵 Summa: <b>{amount:,} so'm</b>\n"
+            f"🛑 Buyurtma avtomatik ravishda <b>bekor qilindi</b>. Oshxonaga tayyorlashni to'xtating!"
+        )
+        try:
+            await bot.send_message(config.ADMIN_CHAT_ID, admin_text, parse_mode="HTML")
+        except Exception as e:
+            logger.error("Adminga refund xabarini yuborishda xato: %s", e)
+
+    if user_id and int(user_id) > 0:
+        customer_text = (
+            f"↩️ <b>To'lovingiz bekor qilindi ({provider_name})</b>\n\n"
+            f"🔖 Buyurtma: <b>#{html.escape(str(order_id))}</b>\n"
+            f"💵 Summa: <b>{amount:,} so'm</b>\n\n"
+            f"Mablag' qaytarilishi munosabati bilan buyurtma bekor qilindi."
+        )
+        try:
+            await bot.send_message(user_id, customer_text, parse_mode="HTML")
+        except Exception as e:
+            logger.warning("Mijozga (%s) refund xabarini yuborishda xato: %s", user_id, e)
 
 
 # ─── CLICK WEBHOOKS ─────────────────────────────────────────────────────────
@@ -132,11 +167,14 @@ async def payme_endpoint(request: web.Request):
 
     auth_header = request.headers.get("Authorization", "")
     try:
-        resp, paid_order = await PaymentService.process_payme_rpc(payload, auth_header)
+        resp, paid_order, refunded_order = await PaymentService.process_payme_rpc_detailed(payload, auth_header)
 
         if paid_order and "result" in resp:
             amount = int(float(paid_order.get("total", 0)))
             asyncio.create_task(_notify_payment_success(request.app, paid_order, "payme", amount))
+        if refunded_order and "result" in resp:
+            amount = int(float(refunded_order.get("total", 0)))
+            asyncio.create_task(_notify_payment_refunded(request.app, refunded_order, "payme", amount))
 
         return web.json_response(resp)
     except Exception as e:
@@ -174,7 +212,17 @@ async def get_payment_link_endpoint(request: web.Request):
     if order.get("payment_status") == "paid":
         return web.json_response({"error": "Buyurtma uchun to'lov allaqachon to'langan", "status": "paid"}, status=400)
 
+    order_method = str(order.get("payment_method") or "cash").lower().strip()
+    if provider != order_method:
+        return web.json_response(
+            {"error": f"Bu buyurtma uchun faqat tanlangan to'lov usuli ({order_method}) ishlatiladi"},
+            status=400,
+        )
+
     total = int(float(order.get("total", 0)))
+    if total <= 0:
+        return web.json_response({"error": "Buyurtma summasi 0 so'm — onlayn to'lov talab etilmaydi"}, status=400)
+
     return_url = f"{config.MINI_APP_URL}?order_id={order['id']}"
     payment_url = await PaymentService.generate_payment_url(order["id"], provider, total, return_url)
     if not payment_url:
@@ -215,8 +263,9 @@ async def get_payment_status_endpoint(request: web.Request):
 
 @routes.get("/api/admin/click-payme-settings")
 async def get_admin_click_payme_settings(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    _, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
 
     settings = await db.get_click_and_payme_settings()
 
@@ -243,8 +292,9 @@ async def get_admin_click_payme_settings(request: web.Request):
 
 @routes.put("/api/admin/click-payme-settings")
 async def update_admin_click_payme_settings(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
 
     try:
         data = await request.json()
@@ -278,6 +328,14 @@ async def update_admin_click_payme_settings(request: web.Request):
                 {"id": "foodcity_bot"},
             )
             db.invalidate_settings_cache()
+            await db.log_admin_audit(
+                int((payload or {}).get("id") or 0),
+                str((payload or {}).get("role") or "superadmin"),
+                "update_click_payme_settings",
+                "system_settings",
+                "foodcity_bot",
+                {"updated_fields": sorted(updates.keys())},
+            )
             return web.json_response({"success": True, "message": "To'lov sozlamalari yangilandi"})
         except Exception as e:
             logger.error(f"update_admin_click_payme_settings failed: {e}")

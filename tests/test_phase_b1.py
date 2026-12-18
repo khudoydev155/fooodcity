@@ -188,6 +188,10 @@ class _FakeQuery:
             item.setdefault("total_orders", 0)
             item.setdefault("total_spent", 0)
             item.setdefault("is_blocked", False)
+            item.setdefault("cash_payment_restricted", False)
+            item.setdefault("cash_cancelled_count", 0)
+            item.setdefault("cash_blocked_until", None)
+            item.setdefault("cash_restricted_reason", None)
             rows.append(item)
             return SimpleNamespace(data=[dict(item)], count=1)
 
@@ -251,6 +255,11 @@ class FakePostgres:
                     "total_orders": 2,
                     "total_spent": 120000,
                     "is_blocked": False,
+                    "bot_blocked": False,
+                    "cash_payment_restricted": False,
+                    "cash_cancelled_count": 0,
+                    "cash_blocked_until": None,
+                    "cash_restricted_reason": None,
                 },
                 {
                     "id": 777002,
@@ -262,6 +271,11 @@ class FakePostgres:
                     "total_orders": 0,
                     "total_spent": 0,
                     "is_blocked": False,
+                    "bot_blocked": False,
+                    "cash_payment_restricted": False,
+                    "cash_cancelled_count": 0,
+                    "cash_blocked_until": None,
+                    "cash_restricted_reason": None,
                 },
                 {
                     "id": -55,
@@ -269,6 +283,11 @@ class FakePostgres:
                     "full_name": "Future Stage 2 Web User",
                     "phone": "+998911112233",
                     "is_blocked": False,
+                    "bot_blocked": False,
+                    "cash_payment_restricted": False,
+                    "cash_cancelled_count": 0,
+                    "cash_blocked_until": None,
+                    "cash_restricted_reason": None,
                 },
             ],
             "orders": [],
@@ -287,7 +306,13 @@ class FakePostgres:
             "coupon_usage": [],
             "loyalty_transactions": [],
             "promotional_content": [],
+            "payment_transactions": [],
+            "admin_audit_logs": [],
+            "couriers": [],
             "web_auth_nonces": [],
+            "broadcast_jobs": [],
+            "aiogram_fsm_states": [],
+            "menu_item_images": [],
             "system_settings": [
                 {
                     "id": "foodcity_bot",
@@ -314,6 +339,60 @@ class FakePostgres:
             return SimpleNamespace(execute=lambda: SimpleNamespace(data=f"{params['p_day_key']}-{seq:03d}"))
 
         if fn_name == "create_order_atomic":
+            user = next((u for u in self.tables["users"] if u["id"] == params["p_user_id"]), None)
+            if not user:
+                user = {
+                    "id": params["p_user_id"],
+                    "loyalty_points": 0,
+                    "total_orders": 0,
+                    "total_spent": 0,
+                    "is_blocked": False,
+                    "bot_blocked": False,
+                    "cash_payment_restricted": False,
+                    "cash_cancelled_count": 0,
+                    "cash_blocked_until": None,
+                    "cash_restricted_reason": None,
+                }
+                self.tables["users"].append(user)
+
+            pay_method = params.get("p_payment_method", "cash")
+            if pay_method == "cash" and user.get("cash_payment_restricted"):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                    "success": False,
+                    "error": "Naqd to'lov vaqtincha cheklangan",
+                    "code": "CASH_PAYMENT_RESTRICTED",
+                }))
+
+            point_value = max(1, int(params.get("p_point_value") or 10))
+            pts_used_uzs = int(params.get("p_points_used") or 0)
+            pts_deducted = pts_used_uzs // point_value
+            if pts_deducted > 0:
+                if (user.get("loyalty_points") or 0) < pts_deducted:
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "Insufficient loyalty points"}))
+                user["loyalty_points"] -= pts_deducted
+
+            coupon_code = (params.get("p_coupon_code") or "").strip().upper()
+            if coupon_code:
+                coupon = next((c for c in self.tables["coupons"] if c["code"].upper() == coupon_code and c.get("is_active")), None)
+                if not coupon:
+                    if pts_deducted > 0:
+                        user["loyalty_points"] += pts_deducted
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "Kupon topilmadi"}))
+                if (coupon.get("used_count") or 0) >= (coupon.get("max_uses") or 0):
+                    if pts_deducted > 0:
+                        user["loyalty_points"] += pts_deducted
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "Kupon limiti tugagan"}))
+                used_already = any(
+                    cu["coupon_id"] == coupon["id"] and cu["user_id"] == params["p_user_id"]
+                    for cu in self.tables["coupon_usage"]
+                )
+                if used_already:
+                    if pts_deducted > 0:
+                        user["loyalty_points"] += pts_deducted
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "Siz ushbu kupondan allaqachon foydalangansiz"}))
+                coupon["used_count"] = (coupon.get("used_count") or 0) + 1
+                self.tables["coupon_usage"].append({"coupon_id": coupon["id"], "user_id": params["p_user_id"], "order_id": params["p_order_id"]})
+
             seq = len(self.tables["orders"]) + 1
             oid = params["p_order_id"]
             if oid.startswith("AUTO:"):
@@ -331,15 +410,19 @@ class FakePostgres:
                 "delivery_address": params["p_delivery_address"],
                 "location": params["p_location"],
                 "note": params["p_note"],
-                "coupon_code": params["p_coupon_code"],
-                "loyalty_points_used": params["p_points_used"] // 10,
+                "coupon_code": coupon_code or None,
+                "loyalty_points_used": pts_deducted,
                 "loyalty_points_earned": params["p_points_earned"],
-                "payment_method": params.get("p_payment_method", "cash"),
+                "loyalty_points_awarded": 0,
+                "stats_awarded": False,
+                "loyalty_points_refunded": False,
+                "payment_method": pay_method,
                 "payment_status": "pending",
                 "order_source": params.get("p_order_source", "telegram"),
                 "customer_name": params.get("p_customer_name"),
                 "customer_phone": params.get("p_customer_phone"),
                 "tracking_token": token,
+                "courier_id": None,
                 "created_at": "2026-12-01T12:00:00+00:00",
                 "updated_at": "2026-12-01T12:00:00+00:00",
             }
@@ -350,17 +433,310 @@ class FakePostgres:
                 )
             )
 
-        if fn_name == "cancel_customer_order":
-            order = next(
-                (o for o in self.tables["orders"] if o["id"] == params["p_order_id"] and o["user_id"] == params["p_user_id"]),
-                None,
-            )
+        if fn_name in ("_cancel_order_locked", "cancel_customer_order", "cancel_order_admin"):
+            is_customer = fn_name == "cancel_customer_order"
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
+            if not order or (is_customer and order["user_id"] != params["p_user_id"]):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_found"}))
+            if order["status"] == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "order_id": order["id"], "status": "cancelled", "already_cancelled": True}))
+            if order["status"] == "delivered":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "already_delivered"}))
+            if is_customer:
+                if order.get("payment_status") == "paid" and order.get("payment_method") != "cash":
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "paid_online_not_self_cancellable"}))
+                if order["status"] != "new":
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_cancellable"}))
+
+            order["status"] = "cancelled"
+            user = next((u for u in self.tables["users"] if u["id"] == order["user_id"]), None)
+            if user and not order.get("loyalty_points_refunded"):
+                pts_used = int(order.get("loyalty_points_used") or 0)
+                if pts_used > 0:
+                    user["loyalty_points"] = (user.get("loyalty_points") or 0) + pts_used
+                pts_awarded = int(order.get("loyalty_points_awarded") or 0)
+                if pts_awarded > 0:
+                    user["loyalty_points"] = max(0, (user.get("loyalty_points") or 0) - pts_awarded)
+                    order["loyalty_points_awarded"] = 0
+                if order.get("stats_awarded"):
+                    user["total_orders"] = max(0, (user.get("total_orders") or 0) - 1)
+                    user["total_spent"] = max(0, (user.get("total_spent") or 0) - int(order.get("total") or 0))
+                    order["stats_awarded"] = False
+                order["loyalty_points_refunded"] = True
+
+            if order.get("coupon_code"):
+                coupon = next((c for c in self.tables["coupons"] if c["code"].upper() == order["coupon_code"].upper()), None)
+                if coupon:
+                    prev_len = len(self.tables["coupon_usage"])
+                    self.tables["coupon_usage"] = [
+                        cu for cu in self.tables["coupon_usage"]
+                        if not (cu["coupon_id"] == coupon["id"] and cu["user_id"] == order["user_id"])
+                    ]
+                    if len(self.tables["coupon_usage"]) < prev_len and (coupon.get("used_count") or 0) > 0:
+                        coupon["used_count"] -= 1
+
+            cash_restricted = False
+            cash_count = int(user.get("cash_cancelled_count") or 0) if user else 0
+            apply_penalty = params.get("p_apply_cash_penalty", True) if not is_customer else True
+            threshold = int(params.get("p_cash_cancel_threshold", 1) or 0)
+            if apply_penalty and order.get("payment_method") == "cash" and user:
+                cash_count += 1
+                user["cash_cancelled_count"] = cash_count
+                if threshold > 0 and cash_count >= threshold:
+                    user["cash_payment_restricted"] = True
+                    user["cash_restricted_reason"] = "Naqd to'lovli buyurtma bekor qilingani uchun cheklangan"
+                    cash_restricted = True
+
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "success": True,
+                "order_id": order["id"],
+                "status": "cancelled",
+                "cash_restricted": cash_restricted,
+                "cash_cancelled_count": cash_count,
+            }))
+
+        if fn_name == "settle_paid_order_benefits":
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
             if not order:
                 return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_found"}))
-            if order["status"] != "new":
-                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_cancellable"}))
-            order["status"] = "cancelled"
-            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "order_id": order["id"], "status": "cancelled"}))
+            user = next((u for u in self.tables["users"] if u["id"] == order["user_id"]), None)
+            if order.get("payment_status") == "paid" and user:
+                if int(order.get("loyalty_points_awarded") or 0) == 0 and int(order.get("loyalty_points_earned") or 0) > 0:
+                    earned = int(order["loyalty_points_earned"])
+                    user["loyalty_points"] = (user.get("loyalty_points") or 0) + earned
+                    order["loyalty_points_awarded"] = earned
+                if not order.get("stats_awarded"):
+                    user["total_orders"] = (user.get("total_orders") or 0) + 1
+                    user["total_spent"] = (user.get("total_spent") or 0) + int(order.get("total") or 0)
+                    order["stats_awarded"] = True
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True}))
+
+        if fn_name == "transition_order_status_atomic":
+            rank = {"new": 1, "confirmed": 2, "cooking": 3, "delivering": 4, "delivered": 5, "cancelled": 6}
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
+            if not order:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_found"}))
+            new_st = params["p_new_status"]
+            if new_st not in rank:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "invalid_status"}))
+            if params.get("p_actor_role") == "courier" and order.get("courier_id") != params.get("p_actor_id"):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_assigned_courier"}))
+            cur_st = order["status"]
+            if cur_st == new_st:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "id": order["id"], "status": cur_st, "no_op": True}))
+            if cur_st in ("delivered", "cancelled"):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "terminal_status"}))
+            if new_st == "cancelled":
+                return self.rpc("_cancel_order_locked", {"p_order_id": order["id"], "p_apply_cash_penalty": False})
+            if rank[new_st] < rank[cur_st]:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "backward_transition_not_allowed"}))
+            order["status"] = new_st
+            if new_st == "delivered" and order.get("payment_method") == "cash" and order.get("payment_status") == "pending":
+                order["payment_status"] = "paid"
+            if order.get("payment_status") == "paid":
+                self.rpc("settle_paid_order_benefits", {"p_order_id": order["id"]})
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "id": order["id"], "status": new_st}))
+
+        if fn_name == "set_cash_payment_status_atomic":
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
+            if not order:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "not_found"}))
+            if order.get("status") == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "order_cancelled"}))
+            if str(order.get("payment_method") or "cash") != "cash":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "online_payment_managed_by_gateway"}))
+            if order.get("payment_status") == "paid" and params["p_payment_status"] == "rejected":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "already_paid"}))
+            order["payment_status"] = params["p_payment_status"]
+            if params["p_payment_status"] == "paid":
+                self.rpc("settle_paid_order_benefits", {"p_order_id": order["id"]})
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "order_id": order["id"], "payment_status": order["payment_status"]}))
+
+        if fn_name == "prepare_click_transaction_atomic":
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
+            if not order:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_NOT_FOUND"}))
+            if order["status"] == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_CANCELLED"}))
+            if order.get("payment_status") == "paid":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ALREADY_PAID"}))
+            if str(order.get("payment_method")) != "click":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "PROVIDER_MISMATCH"}))
+            if int(order["total"]) != int(params["p_amount"]):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "INVALID_AMOUNT"}))
+            other_active = next(
+                (tx for tx in self.tables["payment_transactions"] if tx["order_id"] == order["id"] and tx["provider"] != "click" and tx["status"] in ("created", "prepared", "paid")),
+                None,
+            )
+            if other_active:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "OTHER_PROVIDER_ACTIVE"}))
+            existing = next(
+                (tx for tx in self.tables["payment_transactions"] if tx["provider"] == "click" and tx["transaction_id"] == params["p_click_trans_id"]),
+                None,
+            )
+            if existing:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "idempotent": True, "merchant_prepare_id": str(existing["id"])}))
+            tx_id = len(self.tables["payment_transactions"]) + 100
+            self.tables["payment_transactions"].append({
+                "id": tx_id,
+                "order_id": order["id"],
+                "provider": "click",
+                "transaction_id": params["p_click_trans_id"],
+                "amount": int(params["p_amount"]),
+                "status": "prepared",
+                "create_time_ms": int(time.time() * 1000),
+                "perform_time_ms": 0,
+                "cancel_time_ms": 0,
+                "cancel_reason": None,
+                "raw_payload": params.get("p_raw_payload", {}),
+            })
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "idempotent": False, "merchant_prepare_id": str(tx_id)}))
+
+        if fn_name == "cancel_click_transaction_atomic":
+            tx = next(
+                (t for t in self.tables["payment_transactions"] if t["provider"] == "click" and t["transaction_id"] == params["p_click_trans_id"]),
+                None,
+            )
+            if not tx:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "TX_NOT_FOUND"}))
+            if tx["status"] == "paid":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ALREADY_PAID"}))
+            tx["status"] = "cancelled"
+            tx["cancel_reason"] = params.get("p_cancel_reason")
+            tx["cancel_time_ms"] = int(time.time() * 1000)
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "order_id": tx["order_id"], "merchant_prepare_id": str(tx["id"])}))
+
+        if fn_name == "create_payme_transaction_atomic":
+            existing = next(
+                (t for t in self.tables["payment_transactions"] if t["provider"] == "payme" and t["transaction_id"] == params["p_trans_id"]),
+                None,
+            )
+            if existing:
+                if existing["order_id"] != params["p_order_id"]:
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_NOT_FOUND"}))
+                if existing["status"] == "created":
+                    return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                        "success": True, "idempotent": True, "transaction": str(existing["id"]),
+                        "create_time": existing["create_time_ms"], "state": 1,
+                    }))
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "CANNOT_PERFORM"}))
+            order = next((o for o in self.tables["orders"] if o["id"] == params["p_order_id"]), None)
+            if not order:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_NOT_FOUND"}))
+            if order["status"] == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_CANCELLED"}))
+            if order.get("payment_status") == "paid":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "CANNOT_PERFORM"}))
+            if str(order.get("payment_method")) != "payme":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "PROVIDER_MISMATCH"}))
+            if int(order["total"]) * 100 != int(params["p_amount_tiyin"]):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "INVALID_AMOUNT"}))
+            other_active = next(
+                (t for t in self.tables["payment_transactions"] if t["order_id"] == order["id"] and t["status"] in ("created", "prepared", "paid")),
+                None,
+            )
+            if other_active:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "TX_PENDING"}))
+            tx_id = len(self.tables["payment_transactions"]) + 100
+            c_ms = int(params.get("p_time_ms") or int(time.time() * 1000))
+            self.tables["payment_transactions"].append({
+                "id": tx_id,
+                "order_id": order["id"],
+                "provider": "payme",
+                "transaction_id": params["p_trans_id"],
+                "amount": int(order["total"]),
+                "status": "created",
+                "create_time_ms": c_ms,
+                "perform_time_ms": 0,
+                "cancel_time_ms": 0,
+                "cancel_reason": None,
+                "raw_payload": params.get("p_raw_payload", {}),
+            })
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "success": True, "idempotent": False, "transaction": str(tx_id), "create_time": c_ms, "state": 1,
+            }))
+
+        if fn_name == "complete_payment_atomic":
+            tx = next(
+                (t for t in self.tables["payment_transactions"] if t["provider"] == params["p_provider"] and t["transaction_id"] == params["p_transaction_id"]),
+                None,
+            )
+            if not tx:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "TX_NOT_FOUND"}))
+            if params.get("p_expected_order_id") and tx["order_id"] != params["p_expected_order_id"]:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_NOT_FOUND"}))
+            order = next((o for o in self.tables["orders"] if o["id"] == tx["order_id"]), None)
+            if not order:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_NOT_FOUND"}))
+            if tx["status"] == "paid":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                    "success": True, "already_paid": True, "order_id": order["id"],
+                    "transaction": str(tx["id"]), "merchant_prepare_id": str(tx["id"]), "perform_time": tx["perform_time_ms"],
+                }))
+            if tx["status"] == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "TX_CANCELLED"}))
+            if order["status"] == "cancelled":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ORDER_CANCELLED"}))
+            if params.get("p_merchant_prepare_id") and str(tx["id"]) != str(params["p_merchant_prepare_id"]):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "PREPARE_MISMATCH"}))
+            if params.get("p_expected_amount") is not None and int(order["total"]) != int(params["p_expected_amount"]):
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "INCORRECT_AMOUNT"}))
+            if order.get("payment_status") == "paid":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "ALREADY_PAID"}))
+            p_ms = int(params.get("p_now_ms") or int(time.time() * 1000))
+            tx["status"] = "paid"
+            tx["perform_time_ms"] = p_ms
+            order["payment_status"] = "paid"
+            order["payment_method"] = params["p_provider"]
+            self.rpc("settle_paid_order_benefits", {"p_order_id": order["id"]})
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "success": True, "already_paid": False, "order_id": order["id"],
+                "transaction": str(tx["id"]), "merchant_prepare_id": str(tx["id"]), "perform_time": p_ms,
+                "user_id": order["user_id"], "total": order["total"],
+            }))
+
+        if fn_name == "cancel_payme_transaction_atomic":
+            tx = next(
+                (t for t in self.tables["payment_transactions"] if t["provider"] == "payme" and t["transaction_id"] == params["p_trans_id"]),
+                None,
+            )
+            if not tx:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "TX_NOT_FOUND"}))
+            order = next((o for o in self.tables["orders"] if o["id"] == tx["order_id"]), None)
+            if tx["status"] == "cancelled":
+                state = -2 if (tx.get("perform_time_ms") or 0) > 0 else -1
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                    "success": True, "already_cancelled": True, "transaction": str(tx["id"]),
+                    "cancel_time": tx["cancel_time_ms"], "state": state, "order_id": tx["order_id"], "was_paid": False,
+                }))
+            was_paid = tx["status"] == "paid"
+            if was_paid and order and order["status"] == "delivered":
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "code": "COULD_NOT_CANCEL"}))
+            cn_ms = int(params.get("p_now_ms") or int(time.time() * 1000))
+            tx["status"] = "cancelled"
+            tx["cancel_reason"] = params.get("p_reason")
+            tx["cancel_time_ms"] = cn_ms
+            if was_paid and order:
+                order["payment_status"] = "cancelled"
+                if order["status"] != "cancelled":
+                    self.rpc("_cancel_order_locked", {"p_order_id": order["id"], "p_apply_cash_penalty": False})
+            state = -2 if was_paid else -1
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "success": True, "already_cancelled": False, "was_paid": was_paid, "transaction": str(tx["id"]),
+                "cancel_time": cn_ms, "state": state, "order_id": tx["order_id"],
+            }))
+
+        if fn_name == "set_user_cash_restriction_atomic":
+            user = next((u for u in self.tables["users"] if u["id"] == params["p_user_id"]), None)
+            if not user:
+                return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": False, "error": "user_not_found"}))
+            restricted = bool(params["p_restricted"])
+            user["cash_payment_restricted"] = restricted
+            user["cash_restricted_reason"] = params.get("p_reason") if restricted else None
+            if not restricted:
+                user["cash_cancelled_count"] = 0
+                user["cash_blocked_until"] = None
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={"success": True, "user_id": user["id"], "cash_payment_restricted": restricted}))
 
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=None))
 
@@ -374,6 +750,7 @@ class FakePostgres:
                 "p_discount", "p_total", "p_delivery_address", "p_location", "p_note",
                 "p_coupon_code", "p_points_used", "p_points_earned", "p_language",
                 "p_payment_method", "p_order_source", "p_customer_name", "p_customer_phone",
+                "p_point_value", "p_cash_cancel_threshold",
             )
             result = self.rpc("create_order_atomic", dict(zip(keys, values))).execute().data
             return [{"result": result}]
@@ -381,11 +758,44 @@ class FakePostgres:
             result = self.rpc("generate_daily_order_id", {"p_day_key": values[0]}).execute().data
             return [{"order_id": result}]
         if "select cancel_customer_order(" in text:
-            result = self.rpc(
-                "cancel_customer_order",
-                {"p_order_id": values[0], "p_user_id": values[1]},
-            ).execute().data
+            keys = ("p_order_id", "p_user_id", "p_cash_cancel_threshold", "p_cash_block_hours")
+            result = self.rpc("cancel_customer_order", dict(zip(keys, values))).execute().data
             return [{"result": result}]
+        if "select cancel_order_admin(" in text:
+            keys = ("p_order_id", "p_apply_cash_penalty", "p_cash_cancel_threshold", "p_cash_block_hours")
+            result = self.rpc("cancel_order_admin", dict(zip(keys, values))).execute().data
+            return [{"result": result}]
+        if "select transition_order_status_atomic(" in text:
+            if "'admin'" in text:
+                rpc_params = {"p_order_id": values[0], "p_new_status": values[1], "p_actor_role": "admin", "p_actor_id": 0}
+            else:
+                rpc_params = {"p_order_id": values[0], "p_new_status": values[1], "p_actor_role": "courier", "p_actor_id": values[2]}
+            return [{"result": self.rpc("transition_order_status_atomic", rpc_params).execute().data}]
+        if "select set_cash_payment_status_atomic(" in text:
+            keys = ("p_order_id", "p_admin_id", "p_payment_status")
+            return [{"result": self.rpc("set_cash_payment_status_atomic", dict(zip(keys, values))).execute().data}]
+        if "select prepare_click_transaction_atomic(" in text:
+            keys = ("p_order_id", "p_click_trans_id", "p_amount", "p_merchant_prepare_id", "p_raw_payload")
+            return [{"result": self.rpc("prepare_click_transaction_atomic", dict(zip(keys, values))).execute().data}]
+        if "select cancel_click_transaction_atomic(" in text:
+            keys = ("p_click_trans_id", "p_cancel_reason", "p_raw_payload")
+            return [{"result": self.rpc("cancel_click_transaction_atomic", dict(zip(keys, values))).execute().data}]
+        if "select create_payme_transaction_atomic(" in text:
+            keys = ("p_order_id", "p_trans_id", "p_amount_tiyin", "p_time_ms", "p_raw_payload")
+            return [{"result": self.rpc("create_payme_transaction_atomic", dict(zip(keys, values))).execute().data}]
+        if "select complete_payment_atomic(" in text:
+            keys = ("p_provider", "p_transaction_id", "p_expected_order_id", "p_merchant_prepare_id", "p_expected_amount", "p_now_ms", "p_raw_payload")
+            return [{"result": self.rpc("complete_payment_atomic", dict(zip(keys, values))).execute().data}]
+        if "select cancel_payme_transaction_atomic(" in text:
+            keys = ("p_trans_id", "p_reason", "p_now_ms")
+            return [{"result": self.rpc("cancel_payme_transaction_atomic", dict(zip(keys, values))).execute().data}]
+        if "select set_user_cash_restriction_atomic(" in text:
+            keys = ("p_user_id", "p_restricted", "p_admin_id", "p_admin_role", "p_reason", "p_block_hours")
+            return [{"result": self.rpc("set_user_cash_restriction_atomic", dict(zip(keys, values))).execute().data}]
+        if text.startswith("insert into admin_audit_logs"):
+            return self.table("admin_audit_logs").insert({"actor_id": values[0]}).execute().data
+        if text.startswith("insert into payment_transactions"):
+            return self.table("payment_transactions").insert({"id": len(self.tables["payment_transactions"]) + 100}).execute().data
         if text.startswith("insert into users"):
             result = self.table("users").upsert(
                 {"id": values[0], "username": values[1], "full_name": values[2], "last_active": values[3]},
@@ -404,10 +814,151 @@ class FakePostgres:
                 query = self.table("web_auth_nonces").update(data).eq("nonce", values[1]).eq("status", "verified").gt("expires_at", values[2])
             return query.execute().data
         if text.startswith("update users set phone = %s"):
+            if "phone_verified_at is null" in text:
+                updated = []
+                for u in self.tables["users"]:
+                    if u.get("id") == values[1] and (not u.get("phone") or u.get("phone_verified_at") is None):
+                        u["phone"] = values[0]
+                        updated.append({"id": u["id"]})
+                return updated
             return self.table("users").update({
                 "phone": values[0],
                 "phone_verified_at": values[1],
             }).eq("id", values[2]).execute().data
+        if text.startswith("update orders set rating = %s"):
+            new_rating, updated_at, candidates, uid = values[0], values[1], list(values[2]), values[3]
+            for row in self.tables["orders"]:
+                if (
+                    row.get("id") in candidates
+                    and row.get("user_id") == uid
+                    and row.get("status") == "delivered"
+                    and row.get("rating") is None
+                ):
+                    row["rating"] = new_rating
+                    row["updated_at"] = updated_at
+                    return [{"id": row["id"]}]
+            return []
+        if "select id, status, rating from orders where id = any(%s) and user_id = %s" in text:
+            candidates, uid = list(values[0]), values[1]
+            for row in self.tables["orders"]:
+                if row.get("id") in candidates and row.get("user_id") == uid:
+                    return [{"id": row["id"], "status": row.get("status"), "rating": row.get("rating")}]
+            return []
+        if "count(*)::integer as count from orders where user_id = %s" in text and "payment_method" in text:
+            uid = values[0]
+            cnt = sum(
+                1 for o in self.tables["orders"]
+                if o.get("user_id") == uid
+                and str(o.get("payment_method") or "cash").lower() == "cash"
+                and o.get("status") in ("new", "confirmed", "cooking", "delivering")
+            )
+            return [{"count": cnt}]
+        if "count(*)::integer as total_orders" in text:
+            s_from, s_to = values[0], values[1]
+            prior_excl = "created_at < %s" in text
+            rows = [
+                o for o in self.tables["orders"]
+                if (o.get("created_at") or "") >= s_from
+                and ((o.get("created_at") or "") < s_to if prior_excl else (o.get("created_at") or "") <= s_to)
+            ]
+            paid = [o for o in rows if o.get("status") != "cancelled" and o.get("payment_status") == "paid"]
+            pend = [o for o in rows if o.get("status") != "cancelled" and o.get("payment_status") != "paid"]
+            return [{
+                "total_orders": len(rows),
+                "active_orders": sum(1 for o in rows if o.get("status") in ("new", "confirmed", "cooking", "delivering")),
+                "delivered_orders": sum(1 for o in rows if o.get("status") == "delivered"),
+                "cancelled_orders": sum(1 for o in rows if o.get("status") == "cancelled"),
+                "paid_orders": len(paid),
+                "revenue": sum(int(o.get("total") or 0) for o in paid),
+                "pending_payment_orders": len(pend),
+                "pending_payment_amount": sum(int(o.get("total") or 0) for o in pend),
+                "unique_customers": len({o.get("user_id") for o in rows if o.get("status") != "cancelled" and o.get("user_id") is not None}),
+            }]
+        if "select o.status, count(*)::integer as count from orders" in text:
+            counts_map: dict[str, int] = {}
+            for o in self.tables["orders"]:
+                if values:
+                    pat = str(values[0]).strip("%").lower()
+                    u = next((usr for usr in self.tables["users"] if usr.get("id") == o.get("user_id")), None)
+                    hay = " ".join([
+                        str(o.get("id") or ""),
+                        str((u or {}).get("full_name") or ""),
+                        str((u or {}).get("username") or ""),
+                        str((u or {}).get("phone") or ""),
+                    ]).lower()
+                    if pat and pat not in hay:
+                        continue
+                st = o.get("status") or ""
+                counts_map[st] = counts_map.get(st, 0) + 1
+            return [{"status": st, "count": cnt} for st, cnt in counts_map.items()]
+        if "date_trunc('hour'" in text and "from orders" in text:
+            s_from, s_to = values[0], values[1]
+            buckets: dict[str, int] = {}
+            for o in self.tables["orders"]:
+                ca = o.get("created_at") or ""
+                if s_from <= ca <= s_to and o.get("status") != "cancelled" and o.get("payment_status") == "paid":
+                    hour_key = ca[:13] + ":00:00+00:00"
+                    buckets[hour_key] = buckets.get(hour_key, 0) + int(o.get("total") or 0)
+            return [{"bucket": b, "revenue": rev} for b, rev in sorted(buckets.items())]
+        if "to_char(created_at at time zone 'asia/tashkent'" in text:
+            s_from, s_to = values[0], values[1]
+            days: dict[str, int] = {}
+            for o in self.tables["orders"]:
+                ca = o.get("created_at") or ""
+                if s_from <= ca <= s_to and o.get("status") != "cancelled" and o.get("payment_status") == "paid":
+                    dk = ca[:10]
+                    days[dk] = days.get(dk, 0) + int(o.get("total") or 0)
+            return [{"day_key": d, "revenue": rev} for d, rev in sorted(days.items())]
+        if "jsonb_array_elements" in text:
+            s_from, s_to = values[0], values[1]
+            qty_map: dict[str, int] = {}
+            for o in self.tables["orders"]:
+                ca = o.get("created_at") or ""
+                if s_from <= ca <= s_to and o.get("status") != "cancelled":
+                    for elem in o.get("items") or []:
+                        name = elem.get("name_uz") or elem.get("name_ru") or elem.get("name_en") or elem.get("id") or "Taom"
+                        qty_map[name] = qty_map.get(name, 0) + max(1, int(elem.get("qty") or 1))
+            top = sorted(qty_map.items(), key=lambda x: x[1], reverse=True)[:5]
+            return [{"item_name": k, "qty_sum": v} for k, v in top]
+        if text.startswith("delete from coupons where id = %s returning id"):
+            cid = values[0]
+            if any(cu.get("coupon_id") == cid for cu in self.tables["coupon_usage"]):
+                raise RuntimeError('update or delete on table "coupons" violates foreign key constraint "23503" on "coupon_usage"')
+            before = len(self.tables["coupons"])
+            self.tables["coupons"] = [c for c in self.tables["coupons"] if c.get("id") != cid]
+            return [{"id": cid}] if len(self.tables["coupons"]) < before else []
+        if "select generate_product_code(" in text:
+            cat_code = str(values[0] or "GEN").upper()
+            n = len(self.tables["menu_items"]) + 1
+            return [{"product_code": f"{cat_code}-{n:03d}"}]
+        if text.startswith("insert into aiogram_fsm_states"):
+            s_key = values[0]
+            existing = next((r for r in self.tables["aiogram_fsm_states"] if r["storage_key"] == s_key), None)
+            if "data = excluded.data" in text:
+                if existing:
+                    existing["data"] = values[1]
+                else:
+                    self.tables["aiogram_fsm_states"].append({"storage_key": s_key, "state": None, "data": values[1]})
+            else:
+                if existing:
+                    existing["state"] = values[1]
+                else:
+                    self.tables["aiogram_fsm_states"].append({"storage_key": s_key, "state": values[1], "data": {}})
+            return []
+        if "select 1 as ok" in text:
+            return [{"ok": 1}]
+        if text.startswith("delete from menu_item_images where id = %s"):
+            img_id = values[0]
+            self.tables["menu_item_images"] = [r for r in self.tables["menu_item_images"] if r.get("id") != img_id]
+            return []
+        if text.startswith("update menu_item_images set"):
+            mid = values[-1]
+            for r in self.tables["menu_item_images"]:
+                if r.get("menu_item_id") == mid and not r.get("is_deleted"):
+                    r["is_active"] = False
+                    r["is_deleted"] = True
+                    r["is_archived"] = True
+            return []
         if "count(*) as count" in text:
             table = text.split(" from ", 1)[1].split()[0]
             rows = self.tables.setdefault(table, [])
@@ -432,7 +983,8 @@ class FakePostgres:
         table = None
         for candidate in (
             "web_auth_nonces", "system_settings", "coupon_usage", "coupons",
-            "menu_items", "promotional_content", "categories", "payment_transactions",
+            "menu_item_images", "menu_items", "promotional_content", "categories",
+            "payment_transactions", "broadcast_jobs", "aiogram_fsm_states",
             "orders", "admins", "users",
         ):
             if f"from {candidate}" in text:
@@ -450,10 +1002,32 @@ class FakePostgres:
                     query = query.eq("is_deleted", False)
                 if "is_available = true" in where:
                     query = query.eq("is_available", True)
+            elif table == "menu_items" and "id = %s" in where and "category_id" not in where:
+                query = query.eq("id", values[0])
+                if "is_deleted = false" in where:
+                    query = query.eq("is_deleted", False)
+            elif table == "menu_item_images" and "menu_item_id = %s" in where:
+                query = query.eq("menu_item_id", values[0])
+                if "is_active = true" in where:
+                    query = query.eq("is_active", True)
+                if "is_deleted = false" in where:
+                    query = query.eq("is_deleted", False)
             elif table == "users" and "id = %s" in where:
                 query = query.eq("id", values[0])
+            elif table == "orders" and "user_id = %s" in where:
+                query = query.eq("user_id", values[0])
+            elif table == "orders" and "sla_alerted_at is null" in where:
+                rows = [
+                    o for o in self.tables["orders"]
+                    if o.get("status") == "new" and o.get("sla_alerted_at") is None and (o.get("created_at") or "") <= values[0]
+                ]
+                return rows
             elif table == "orders" and "id = %s" in where:
                 query = query.eq("id", values[0])
+            elif table == "categories" and "id = %s" in where:
+                query = query.eq("id", values[0]).eq("is_deleted", False)
+            elif table == "aiogram_fsm_states" and "storage_key = %s" in where:
+                query = query.eq("storage_key", values[0])
             elif table == "system_settings":
                 query = query.eq("id", values[0])
             elif table == "web_auth_nonces" and "nonce = %s" in where:
@@ -482,6 +1056,8 @@ class FakePostgres:
                     query = query.lte("created_at", values[1])
             elif table == "users" and "id > 0" in where:
                 query = query.gt("id", 0).eq("is_blocked", False)
+                if "bot_blocked" in where:
+                    query = query.eq("bot_blocked", False)
             elif table == "menu_items" and "is_deleted = false" in where:
                 query = query.eq("is_deleted", False)
                 if "is_available = true" in where:
@@ -492,6 +1068,19 @@ class FakePostgres:
                 query = query.eq("status", values[0])
             elif table == "admins" and "user_id = %s" in where:
                 query = query.eq("user_id", values[0])
+            elif table == "payment_transactions" and "provider = %s and transaction_id = %s" in where:
+                query = query.eq("provider", values[0]).eq("transaction_id", values[1])
+            elif table == "payment_transactions" and "order_id = %s and provider = %s" in where:
+                query = query.eq("order_id", values[0]).eq("provider", values[1]).in_("status", values[2])
+            elif table == "payment_transactions" and "order_id = %s and provider <> %s" in where:
+                query = query.eq("order_id", values[0]).neq("provider", values[1]).in_("status", values[2])
+            elif table == "payment_transactions" and "order_id = %s and status = any" in where:
+                query = query.eq("order_id", values[0]).in_("status", values[1])
+            elif table == "payment_transactions" and "provider = %s" in where and "create_time_ms" in where:
+                query = query.eq("provider", values[0]).gte("create_time_ms", values[1]).lte("create_time_ms", values[2])
+            elif table == "couriers":
+                if "user_id = %s" in where:
+                    query = query.eq("user_id", values[0])
 
         if "order by created_at desc" in text:
             query = query.order("created_at", desc=True)
@@ -859,14 +1448,28 @@ class PhaseB1Tests(AioHTTPTestCase):
         self.assertEqual(owner_body["customer_phone"], "+998901234567")
         self.assertEqual(owner_body["delivery_address"], "Toshkent, Amir Temur shoh ko'chasi 15")
 
-        # Cancel & rate via tracking token
+        # Cancelled orders cannot be rated (enforces P1-7 delivered & unrated check)
         cancel_resp = await self.client.post(f"/api/web/orders/{order_id}/cancel?token={tracking_token}")
         self.assertEqual(cancel_resp.status, 200)
-        rate_resp = await self.client.post(
+        rate_cancelled = await self.client.post(
             f"/api/web/orders/{order_id}/rate?token={tracking_token}",
             json={"rating": 5},
         )
-        self.assertEqual(rate_resp.status, 200)
+        self.assertEqual(rate_cancelled.status, 409)
+
+        # Delivered orders can be rated once, and duplicate ratings return 409
+        order_row = next(o for o in self.fake_db.tables["orders"] if o["id"] == order_id)
+        order_row["status"] = "delivered"
+        rate_ok = await self.client.post(
+            f"/api/web/orders/{order_id}/rate?token={tracking_token}",
+            json={"rating": 5},
+        )
+        self.assertEqual(rate_ok.status, 200)
+        rate_dup = await self.client.post(
+            f"/api/web/orders/{order_id}/rate?token={tracking_token}",
+            json={"rating": 4},
+        )
+        self.assertEqual(rate_dup.status, 409)
 
     async def test_payment_return_url_open_redirect_protection_and_phone_snapshot(self):
         token, _ = await self._complete_web_auth()
@@ -944,7 +1547,7 @@ class PhaseB1Tests(AioHTTPTestCase):
         prof_data = await prof.json()
         self.assertEqual(prof_data["loyalty_points"], 1000)
 
-        # Mini App order calls the PostgreSQL function with the current 18-argument signature.
+        # Mini App order calls the PostgreSQL function with the updated 20-argument signature.
         tg_order = await self.client.post(
             "/api/orders",
             headers={"X-TG-Init-Data": init_data, "Idempotency-Key": "tg-idem-1"},
@@ -964,8 +1567,10 @@ class PhaseB1Tests(AioHTTPTestCase):
 
         create_calls = [args for fn, args in self.fake_db.rpc_calls if fn == "create_order_atomic"]
         self.assertEqual(len(create_calls), 1)
-        self.assertEqual(len(create_calls[0]), 18)
+        self.assertEqual(len(create_calls[0]), 20)
         self.assertEqual(create_calls[0]["p_order_source"], "telegram")
+        self.assertIn("p_point_value", create_calls[0])
+        self.assertIn("p_cash_cancel_threshold", create_calls[0])
 
         # Legacy receipt route stays 410 Gone
         legacy = await self.client.post("/api/order/261201-001/payment-receipt")

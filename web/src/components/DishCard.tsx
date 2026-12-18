@@ -37,12 +37,12 @@ export function DishCard({
     <article
       data-category-id={item.category_id}
       data-product-id={item.id}
-      className={`brand-card-interactive group flex flex-col overflow-hidden rounded-[var(--radius-ui)] ${
+      className={`brand-card-interactive group flex flex-col overflow-hidden rounded-[var(--radius-ui)] border shadow-[var(--shadow-card)] ${
         unavailable
-          ? 'opacity-70'
+          ? 'border-[var(--border)] opacity-70'
           : qty > 0
-            ? 'border-[var(--primary)]/35 ring-1 ring-[var(--primary)]/15 hover:-translate-y-1'
-            : 'hover:-translate-y-1'
+            ? 'border-[var(--primary)]/45 ring-1 ring-[var(--primary)]/15 hover:-translate-y-1 hover:shadow-[var(--shadow-card-hover)]'
+            : 'border-[var(--border)] hover:-translate-y-1 hover:shadow-[var(--shadow-card-hover)]'
       }`}
     >
       <button
@@ -113,18 +113,18 @@ export function DishCard({
               {t.menu.unavailable}
             </span>
           ) : qty > 0 ? (
-            <div className="inline-flex items-center gap-1 rounded-xl border border-[var(--primary)]/30 bg-[var(--primary)]/10 p-1">
+            <div className="inline-flex items-center gap-0.5 rounded-xl border border-[var(--primary)]/30 bg-[var(--primary)]/10 p-1">
               <button
                 type="button"
                 onClick={() => setQuantity(item.id, qty - 1)}
                 aria-label={`${name} -`}
-                className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-[var(--radius-ui)] bg-[var(--card-bg)] text-[var(--text)] transition-all duration-150 hover:text-[var(--primary-text)] active:scale-90"
+                className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] bg-[var(--card-bg)] text-[var(--text)] transition-all duration-150 hover:text-[var(--primary-text)] active:scale-90 sm:h-10 sm:w-10"
               >
                 <Minus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
               <span
                 key={qty}
-                className="fc-animate-pop min-w-7 text-center text-sm font-black tabular-nums text-[var(--primary-text)]"
+                className="fc-animate-pop min-w-6 text-center text-sm font-black tabular-nums text-[var(--primary-text)] sm:min-w-7"
               >
                 {qty}
               </span>
@@ -135,7 +135,7 @@ export function DishCard({
                   flyToCart(event.currentTarget);
                 }}
                 aria-label={`${name} +`}
-                className="brand-gradient flex h-11 w-11 cursor-pointer items-center justify-center rounded-[var(--radius-ui)] text-white transition-all duration-150 hover:brightness-105 active:scale-90"
+                className="brand-gradient flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] text-white transition-all duration-150 hover:brightness-105 active:scale-90 sm:h-10 sm:w-10"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

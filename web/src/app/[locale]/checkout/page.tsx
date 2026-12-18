@@ -1,7 +1,7 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import { CheckoutPageView } from '@/components/CheckoutPageView';
-import { fetchPaymentMethods, fetchPublicConfig } from '@/lib/api';
+import { fetchPaymentMethodsSafe, fetchPublicConfigSafe } from '@/lib/api';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import { isLocale, type Locale } from '@/lib/i18n';
 
@@ -36,8 +36,8 @@ export default async function CheckoutPage({
   const ct = getCheckoutMessages(locale);
 
   const [config, paymentMethods] = await Promise.all([
-    fetchPublicConfig(),
-    fetchPaymentMethods(),
+    fetchPublicConfigSafe(),
+    fetchPaymentMethodsSafe(),
   ]);
 
   return (

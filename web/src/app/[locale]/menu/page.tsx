@@ -2,8 +2,8 @@ import React, { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { BurgerMark } from '@/components/BurgerMark';
 import { MenuCatalogView } from '@/components/MenuCatalogView';
-import { fetchMenuCatalog, fetchPublicConfig } from '@/lib/api';
-import { getMessages, isLocale, type Locale } from '@/lib/i18n';
+import { fetchMenuCatalogSafe, fetchPublicConfigSafe } from '@/lib/api';
+import { getMessages, isLocale, resolveBrandName, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
 export const revalidate = 45;
@@ -16,8 +16,8 @@ export async function generateMetadata({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
-  const siteName = config.site_name || 'Food City';
+  const config = await fetchPublicConfigSafe();
+  const siteName = resolveBrandName(config.site_name);
 
   return {
     title: t.meta.menuTitle,
@@ -38,7 +38,7 @@ export default async function MenuPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const catalog = await fetchMenuCatalog();
+  const catalog = await fetchMenuCatalogSafe();
 
   return (
     <div className="page-gutter space-y-6 py-6 sm:py-10">

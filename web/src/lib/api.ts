@@ -28,6 +28,10 @@ export interface BranchInfo {
   lat?: number | string;
   lon?: number | string;
   lng?: number | string;
+  radius_km?: number;
+  min_order_amount?: number;
+  delivery_enabled?: boolean;
+  is_active?: boolean;
   pickup_available?: boolean;
   delivery_available?: boolean;
   [key: string]: unknown;
@@ -48,6 +52,7 @@ export interface PublicConfig {
     mode: string;
     fee: number;
     currency: string;
+    max_radius_km?: number;
   };
   loyalty: {
     earn_per_uzs: number;
@@ -153,6 +158,10 @@ export interface WebSessionUser {
   loyalty_points: number;
   total_orders?: number;
   total_spent?: number;
+  cash_restricted?: boolean;
+  cash_cancelled_count?: number;
+  cash_blocked_until?: string | null;
+  cash_restricted_reason?: string | null;
 }
 
 export interface WebQuoteResponse {
@@ -180,6 +189,10 @@ export interface WebQuoteResponse {
   points_used_uzs: number;
   points_earned: number;
   total: number;
+  cash_restricted?: boolean;
+  cash_cancelled_count?: number;
+  cash_blocked_until?: string | null;
+  cash_restricted_reason?: string | null;
 }
 
 export interface WebOrderStatusData {
@@ -453,6 +466,83 @@ export async function fetchPaymentMethods(): Promise<PaymentMethodsStatus> {
     click: data.click,
     payme: data.payme,
   };
+}
+
+export const FALLBACK_PUBLIC_CONFIG: PublicConfig = {
+  site_name: 'GUSTO',
+  delivery: {
+    mode: 'fixed',
+    fee: 15000,
+    currency: 'UZS',
+    max_radius_km: 15,
+  },
+  loyalty: {
+    earn_per_uzs: 1000,
+    point_value_uzs: 10,
+    max_discount_percent: 30,
+  },
+  contacts: {
+    phones: [],
+    instagram_handle: '',
+    instagram_url: '',
+    telegram_bot_handle: '',
+    telegram_bot_url: '',
+    opening_hours: '',
+  },
+  branches: [],
+  is_active: true,
+  disabled_message: '',
+  payment_methods: {
+    cash: true,
+    click: false,
+    payme: false,
+  },
+  auth: {
+    mode: 'telegram_bot_link',
+    turnstile_enabled: false,
+    turnstile_site_key: '',
+  },
+  available: false,
+};
+
+export async function fetchPublicConfigSafe(): Promise<PublicConfig> {
+  try {
+    return await fetchPublicConfig();
+  } catch (err) {
+    console.warn('SSR fetchPublicConfigSafe fallback:', err);
+    return FALLBACK_PUBLIC_CONFIG;
+  }
+}
+
+export async function fetchMenuCatalogSafe(): Promise<{
+  categories: MenuCategory[];
+  items: MenuItem[];
+  available: boolean;
+}> {
+  try {
+    return await fetchMenuCatalog();
+  } catch (err) {
+    console.warn('SSR fetchMenuCatalogSafe fallback:', err);
+    return { categories: [], items: [], available: false };
+  }
+}
+
+export async function fetchPromotionsSafe(): Promise<Promotion[]> {
+  try {
+    return await fetchPromotions();
+  } catch (err) {
+    console.warn('SSR fetchPromotionsSafe fallback:', err);
+    return [];
+  }
+}
+
+export async function fetchPaymentMethodsSafe(): Promise<PaymentMethodsStatus> {
+  try {
+    return await fetchPaymentMethods();
+  } catch (err) {
+    console.warn('SSR fetchPaymentMethodsSafe fallback:', err);
+    return { cash: true, click: false, payme: false };
+  }
 }
 
 export async function fetchClientMenuSnapshot(): Promise<MenuItem[]> {

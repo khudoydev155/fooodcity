@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { BrandImageSlot } from '@/components/BurgerMark';
 import { MotionReveal } from '@/components/MotionReveal';
-import { fetchPublicConfig } from '@/lib/api';
+import { fetchPublicConfigSafe } from '@/lib/api';
 import { formatPrice, getMessages, isLocale, type Locale } from '@/lib/i18n';
 import { buildLocaleAlternates } from '@/lib/seo';
 
@@ -34,7 +34,7 @@ export default async function AboutPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const config = await fetchPublicConfig();
+  const config = await fetchPublicConfigSafe();
 
   return (
     <div className="about-page page-gutter">
@@ -47,7 +47,12 @@ export default async function AboutPage({
             <ArrowRight aria-hidden="true" size={20} />
           </Link>
         </div>
-        <BrandImageSlot kind="team" className="about-page-team-slot" />
+        <BrandImageSlot
+          kind="team"
+          src="/images/gusto-logo.webp"
+          alt="GUSTO BY EGO — Street Food"
+          className="about-page-team-slot"
+        />
       </header>
 
       <section className="about-page-details" aria-label={t.pages.aboutTitle}>

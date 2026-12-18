@@ -1,11 +1,19 @@
--- menu_items, categories: SELECT open to all (anon key)
+-- menu_items, categories: SELECT open to public only for active, available, non-deleted rows
 ALTER TABLE categories ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Categories are viewable by everyone" ON categories;
 CREATE POLICY "Categories are viewable by everyone" ON categories
-  FOR SELECT USING (true);
+  FOR SELECT USING (
+    COALESCE(is_deleted, FALSE) = FALSE
+    AND COALESCE(is_active, TRUE) = TRUE
+  );
 
 ALTER TABLE menu_items ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Menu items are viewable by everyone" ON menu_items;
 CREATE POLICY "Menu items are viewable by everyone" ON menu_items
-  FOR SELECT USING (true);
+  FOR SELECT USING (
+    COALESCE(is_deleted, FALSE) = FALSE
+    AND COALESCE(is_available, TRUE) = TRUE
+  );
 
 -- All INSERT/UPDATE/DELETE: only service_role key (backend)
 -- For categories

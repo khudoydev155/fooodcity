@@ -1,3 +1,13 @@
+export const BRAND_NAME = 'GUSTO';
+
+export function resolveBrandName(siteName?: string | null): string {
+  const trimmed = (siteName || '').trim();
+  if (!trimmed || /^f+o+d\s*city$/i.test(trimmed)) {
+    return BRAND_NAME;
+  }
+  return trimmed;
+}
+
 export const SUPPORTED_LOCALES = ['uz', 'ru', 'en'] as const;
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 export const DEFAULT_LOCALE: Locale = 'uz';
@@ -14,6 +24,7 @@ export interface I18nMessages {
     home: string;
     menu: string;
     cart: string;
+    orders: string;
     promos: string;
     branches: string;
     about: string;
@@ -166,11 +177,12 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
   uz: {
     localeName: "O'zbekcha",
     localeShort: 'UZ',
-    brandTagline: "Issiq va mazali tez ovqat yetkazib berish",
+    brandTagline: "BY EGO • Issiq va mazali street food",
     nav: {
       home: 'Bosh sahifa',
       menu: 'Menyu',
       cart: 'Savatcha',
+      orders: 'Buyurtmalar',
       promos: 'Aksiyalar',
       branches: 'Filiallar',
       about: 'Biz haqimizda',
@@ -188,7 +200,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       heroBadge: 'Tezkor yetkazib berish',
       heroTitle: 'Issiq taom. Tez buyurtma.',
       heroSubtitle:
-        "Foood City menyusidan taom tanlang va buyurtmani onlayn rasmiylashtiring.",
+        "GUSTO menyusidan taom tanlang va buyurtmani onlayn rasmiylashtiring.",
       orderNow: "Menyuni ko'rish",
       browseMenu: "Savatchaga o'tish",
       deliveryFrom: 'Yetkazib berish',
@@ -242,9 +254,9 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       delivery: 'Yetkazib berish',
       openNow: 'Hozir ochiq',
       closedNow: 'Hozir yopiq',
-      aboutTitle: 'Food City haqida',
+      aboutTitle: 'GUSTO haqida',
       aboutIntro:
-        'Food City onlayn buyurtma sahifasida amaldagi menyu, narxlar, filiallar va aloqa ma’lumotlari bitta joyda.',
+        'GUSTO onlayn buyurtma sahifasida amaldagi menyu, narxlar, filiallar va aloqa ma’lumotlari bitta joyda.',
       aboutMenuTitle: 'Menyu va narxlar',
       aboutMenuBody:
         'Taomlar, bo‘limlar va narxlar menyu xizmatidan olinadi va Telegram Mini App bilan bir xil manbaga tayanadi.',
@@ -322,29 +334,30 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
     meta: {
       homeTitle: "Mazali lavash, kabob va tezkor yetkazib berish",
       homeDescription:
-        "Food City onlayn menyusi: issiq lavash, iskandar kabob, pide, burger va ichimliklar tez yetkazib berish bilan.",
+        "GUSTO onlayn menyusi: issiq lavash, iskandar kabob, pide, burger va ichimliklar tez yetkazib berish bilan.",
       menuTitle: 'Menyu',
-      menuDescription: "Food City to'liq menyusi — narxlar, tarkib va toifalar bo'yicha qidiruv.",
+      menuDescription: "GUSTO to'liq menyusi — narxlar, tarkib va toifalar bo'yicha qidiruv.",
       cartTitle: 'Savatcha',
       cartDescription: 'Tanlangan taomlar savatchasi va narxlar hisob-kitobi.',
       promosTitle: 'Aksiyalar va takliflar',
-      promosDescription: 'Food City menyusidagi amaldagi aksiyalar va maxsus takliflar.',
+      promosDescription: 'GUSTO menyusidagi amaldagi aksiyalar va maxsus takliflar.',
       branchesTitle: 'Filiallar va ish vaqti',
-      branchesDescription: 'Food City filiallari, ish vaqti va olib ketish ma’lumotlari.',
-      aboutTitle: 'Food City haqida',
-      aboutDescription: 'Food City menyusi, onlayn buyurtma va xizmat ma’lumotlari.',
+      branchesDescription: 'GUSTO filiallari, ish vaqti va olib ketish ma’lumotlari.',
+      aboutTitle: 'GUSTO haqida',
+      aboutDescription: 'GUSTO menyusi, onlayn buyurtma va xizmat ma’lumotlari.',
       contactsTitle: 'Aloqa',
-      contactsDescription: 'Food City telefon raqamlari, ijtimoiy tarmoqlari va filiallari.',
+      contactsDescription: 'GUSTO telefon raqamlari, ijtimoiy tarmoqlari va filiallari.',
     },
   },
   ru: {
     localeName: 'Русский',
     localeShort: 'RU',
-    brandTagline: 'Горячая и вкусная доставка еды',
+    brandTagline: 'BY EGO • Горячий и вкусный street food',
     nav: {
       home: 'Главная',
       menu: 'Меню',
       cart: 'Корзина',
+      orders: 'Заказы',
       promos: 'Акции',
       branches: 'Филиалы',
       about: 'О нас',
@@ -362,7 +375,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       heroBadge: 'Быстрая доставка',
       heroTitle: 'Горячая еда. Быстрый заказ.',
       heroSubtitle:
-        'Выберите блюдо из меню Foood City и оформите заказ онлайн.',
+        'Выберите блюдо из меню GUSTO и оформите заказ онлайн.',
       orderNow: 'Смотреть меню',
       browseMenu: 'Перейти в корзину',
       deliveryFrom: 'Доставка',
@@ -416,9 +429,9 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       delivery: 'Доставка',
       openNow: 'Открыто сейчас',
       closedNow: 'Сейчас закрыто',
-      aboutTitle: 'О Food City',
+      aboutTitle: 'О GUSTO',
       aboutIntro:
-        'В онлайн-магазине Food City собраны актуальное меню, цены, филиалы и контактная информация.',
+        'В онлайн-магазине GUSTO собраны актуальное меню, цены, филиалы и контактная информация.',
       aboutMenuTitle: 'Меню и цены',
       aboutMenuBody:
         'Блюда, категории и цены загружаются из сервиса меню — того же источника, что и Telegram Mini App.',
@@ -496,29 +509,30 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
     meta: {
       homeTitle: 'Вкусный лаваш, кебаб и быстрая доставка',
       homeDescription:
-        'Онлайн-меню Food City: горячий лаваш, искендер кебаб, пиде, бургеры и напитки с быстрой доставкой.',
+        'Онлайн-меню GUSTO: горячий лаваш, искендер кебаб, пиде, бургеры и напитки с быстрой доставкой.',
       menuTitle: 'Меню',
-      menuDescription: 'Полное меню Food City — актуальные цены, состав блюд и поиск по категориям.',
+      menuDescription: 'Полное меню GUSTO — актуальные цены, состав блюд и поиск по категориям.',
       cartTitle: 'Корзина',
       cartDescription: 'Ваша корзина и предварительный расчёт заказа.',
       promosTitle: 'Акции и предложения',
-      promosDescription: 'Действующие акции и специальные предложения меню Food City.',
+      promosDescription: 'Действующие акции и специальные предложения меню GUSTO.',
       branchesTitle: 'Филиалы и часы работы',
-      branchesDescription: 'Филиалы Food City, часы работы и информация о самовывозе.',
-      aboutTitle: 'О Food City',
-      aboutDescription: 'Меню Food City, онлайн-заказ и информация о сервисе.',
+      branchesDescription: 'Филиалы GUSTO, часы работы и информация о самовывозе.',
+      aboutTitle: 'О GUSTO',
+      aboutDescription: 'Меню GUSTO, онлайн-заказ и информация о сервисе.',
       contactsTitle: 'Контакты',
-      contactsDescription: 'Телефоны Food City, социальные сети и адреса филиалов.',
+      contactsDescription: 'Телефоны GUSTO, социальные сети и адреса филиалов.',
     },
   },
   en: {
     localeName: 'English',
     localeShort: 'EN',
-    brandTagline: 'Hot & fresh food delivery',
+    brandTagline: 'BY EGO • Hot & fresh street food',
     nav: {
       home: 'Home',
       menu: 'Menu',
       cart: 'Cart',
+      orders: 'Orders',
       promos: 'Offers',
       branches: 'Branches',
       about: 'About',
@@ -536,7 +550,7 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       heroBadge: 'Fast delivery',
       heroTitle: 'Hot food. Order fast.',
       heroSubtitle:
-        'Choose a dish from Foood City’s live menu and order online.',
+        'Choose a dish from GUSTO’s live menu and order online.',
       orderNow: 'Explore menu',
       browseMenu: 'View cart',
       deliveryFrom: 'Delivery',
@@ -590,9 +604,9 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
       delivery: 'Delivery',
       openNow: 'Open now',
       closedNow: 'Closed now',
-      aboutTitle: 'About Food City',
+      aboutTitle: 'About GUSTO',
       aboutIntro:
-        'The Food City ordering site brings the current menu, prices, branches, and contact details together.',
+        'The GUSTO ordering site brings the current menu, prices, branches, and contact details together.',
       aboutMenuTitle: 'Menu and prices',
       aboutMenuBody:
         'Dishes, categories, and prices come from the menu service shared with the Telegram Mini App.',
@@ -670,19 +684,19 @@ export const DICTIONARY: Record<Locale, I18nMessages> = {
     meta: {
       homeTitle: 'Hot Lavash, Kebab & Fast Food Delivery',
       homeDescription:
-        'Order online from Food City: freshly grilled Iskender kebab, lavash wraps, pide, burgers and cold drinks.',
+        'Order online from GUSTO: freshly grilled Iskender kebab, lavash wraps, pide, burgers and cold drinks.',
       menuTitle: 'Menu',
-      menuDescription: 'Explore the complete Food City menu with prices, categories, and instant search.',
+      menuDescription: 'Explore the complete GUSTO menu with prices, categories, and instant search.',
       cartTitle: 'Cart',
-      cartDescription: 'Review your Food City cart items and live menu prices.',
+      cartDescription: 'Review your GUSTO cart items and live menu prices.',
       promosTitle: 'Offers and specials',
-      promosDescription: 'Current offers and menu specials from Food City.',
+      promosDescription: 'Current offers and menu specials from GUSTO.',
       branchesTitle: 'Branches and opening hours',
-      branchesDescription: 'Food City branch locations, hours, and pickup information.',
-      aboutTitle: 'About Food City',
-      aboutDescription: 'Food City menu, online ordering, and service information.',
+      branchesDescription: 'GUSTO branch locations, hours, and pickup information.',
+      aboutTitle: 'About GUSTO',
+      aboutDescription: 'GUSTO menu, online ordering, and service information.',
       contactsTitle: 'Contact',
-      contactsDescription: 'Food City phone numbers, social channels, and branch details.',
+      contactsDescription: 'GUSTO phone numbers, social channels, and branch details.',
     },
   },
 };

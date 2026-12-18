@@ -80,6 +80,7 @@ export interface UserOrder {
   created_at: string;
   total: number;
   items: OrderItem[];
+  payment_method?: 'cash' | 'click' | 'payme';
 }
 
 export interface Profile {
@@ -90,7 +91,27 @@ export interface Profile {
 
 export interface Avatar {
   id: string;
-  emoji: string;
+  icon:
+    | 'user'
+    | 'smile'
+    | 'briefcase'
+    | 'chef'
+    | 'code'
+    | 'award'
+    | 'music'
+    | 'search'
+    | 'rocket'
+    | 'crown'
+    | 'heart'
+    | 'sparkles'
+    | 'palette'
+    | 'graduation'
+    | 'shield'
+    | 'flame'
+    | 'star'
+    | 'zap'
+    | 'coffee'
+    | 'compass';
   bg: string;
   label: string;
 }

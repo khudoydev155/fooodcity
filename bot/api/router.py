@@ -16,14 +16,16 @@ from cachetools import TTLCache
 from bot.api.security import (
     extract_token,
     generate_admin_token,
+    get_app_bot,
     verify_admin_token_logic,
     verify_tg_init_data_user,
 )
-from bot.config import config
-from bot.database import VALID_ORDER_STATUSES, db
+from bot.config import config, get_public_branches
+from bot.database import VALID_ORDER_STATUSES, db, is_user_cash_restricted
 from bot.services.otp_service import normalize_uz_phone
 from bot.services.payment_service import PaymentService
-from bot.utils.broadcast import send_telegram_broadcast
+from bot.utils.broadcast import send_telegram_broadcast_detailed
+from bot.utils.geo import validate_delivery_location_and_min_order
 from bot.utils.orders import clean_order_id
 
 logger = logging.getLogger(__name__)
@@ -272,15 +274,16 @@ async def cancel_user_order(request: web.Request):
         return web.json_response({"error": "Order ID is required"}, status=400)
 
     try:
-        result = await db._query(
-            "SELECT cancel_customer_order(%s, %s) AS result",
-            (order_id, user_id),
-        )
-        outcome = result[0]["result"] if result and isinstance(result[0]["result"], dict) else {}
+        outcome = await db.cancel_customer_order(order_id, user_id)
         if outcome.get("success"):
             return web.json_response(outcome)
         if outcome.get("error") == "not_found":
             return web.json_response({"error": "Buyurtma topilmadi"}, status=404)
+        if outcome.get("error") == "paid_online_not_self_cancellable":
+            return web.json_response(
+                {"error": "To'langan onlayn buyurtmani bekor qilish uchun operator bilan bog'laning."},
+                status=409,
+            )
         if outcome.get("error") == "not_cancellable":
             return web.json_response(
                 {"error": "Faqat yangi buyurtmani bekor qilish mumkin."},
@@ -291,7 +294,7 @@ async def cancel_user_order(request: web.Request):
     except Exception:
         logger.exception("Customer order cancellation failed for order %s", order_id)
         return web.json_response(
-            {"error": "Bekor qilish xizmati ishlamadi. Migration 007 qo'llanganini tekshiring."},
+            {"error": "Bekor qilish xizmati ishlamadi. Migratsiyalar qo'llanganini tekshiring."},
             status=503,
         )
 
@@ -302,22 +305,23 @@ async def get_user_profile(request: web.Request):
     if not user_id:
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        result = await db._query(
-            "SELECT loyalty_points, total_orders, total_spent, phone, phone_verified_at FROM users WHERE id = %s",
-            (user_id,),
-        )
-        if result:
-            profile = result[0]
+        user_row = await db.get_user(int(user_id))
+        if user_row:
+            cash_restricted, cash_cancelled_count, cash_blocked_until, cash_restricted_reason = is_user_cash_restricted(user_row)
             return web.json_response({
-                "loyalty_points": profile.get("loyalty_points", 0),
-                "total_orders": profile.get("total_orders", 0),
-                "total_spent": profile.get("total_spent", 0),
-                "phone_verified": bool(profile.get("phone") and profile.get("phone_verified_at")),
+                "loyalty_points": user_row.get("loyalty_points", 0),
+                "total_orders": user_row.get("total_orders", 0),
+                "total_spent": user_row.get("total_spent", 0),
+                "phone_verified": bool(user_row.get("phone") and user_row.get("phone_verified_at")),
                 "phone_number": (
-                    profile.get("phone")
-                    if profile.get("phone") and profile.get("phone_verified_at")
+                    user_row.get("phone")
+                    if user_row.get("phone") and user_row.get("phone_verified_at")
                     else None
                 ),
+                "cash_restricted": cash_restricted,
+                "cash_cancelled_count": cash_cancelled_count,
+                "cash_blocked_until": cash_blocked_until,
+                "cash_restricted_reason": cash_restricted_reason,
             })
         return web.json_response({
             "loyalty_points": 0,
@@ -325,6 +329,10 @@ async def get_user_profile(request: web.Request):
             "total_spent": 0,
             "phone_verified": False,
             "phone_number": None,
+            "cash_restricted": False,
+            "cash_cancelled_count": 0,
+            "cash_blocked_until": None,
+            "cash_restricted_reason": None,
         })
     except Exception:
         logger.exception("User profile lookup failed for Telegram user %s", user_id)
@@ -356,6 +364,7 @@ async def get_order_status(request: web.Request):
             "payment_status",
             "payment_receipt_url",
             "total",
+            "rating",
         )
     })
 
@@ -378,9 +387,13 @@ async def rate_order_api(request: web.Request):
     if rating < 1 or rating > 5:
         return web.json_response({"error": "Rating must be 1-5"}, status=400)
 
-    ok = await db.update_order_rating(clean_id, user_id, rating)
+    ok, reason = await db.update_order_rating_detailed(clean_id, user_id, rating)
     if ok:
         return web.json_response({"success": True, "rating": rating})
+    if reason == "already_rated":
+        return web.json_response({"error": "Bu buyurtma allaqachon baholangan"}, status=409)
+    if reason == "not_delivered":
+        return web.json_response({"error": "Faqat yetkazilgan buyurtmani baholash mumkin"}, status=409)
     return web.json_response({"error": "Order not found"}, status=404)
 
 
@@ -398,8 +411,17 @@ async def validate_coupon_for_order(coupon_code, user_id, subtotal):
 
         c = coupon[0]
 
+        if c.get("valid_from"):
+            start_at = datetime.fromisoformat(str(c["valid_from"]).replace("Z", "+00:00"))
+            if start_at.tzinfo is None:
+                start_at = start_at.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) < start_at:
+                return 0, "Kupon hali faollashmagan"
+
         if c.get("valid_until"):
-            expiry = datetime.fromisoformat(c["valid_until"].replace("Z", "+00:00"))
+            expiry = datetime.fromisoformat(str(c["valid_until"]).replace("Z", "+00:00"))
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc) > expiry:
                 return 0, "Kupon muddati tugagan"
 
@@ -418,7 +440,8 @@ async def validate_coupon_for_order(coupon_code, user_id, subtotal):
                 if used:
                     return 0, "Siz bu kuponni allaqachon ishlatgansiz"
             except Exception as e:
-                logger.warning(f"coupon_usage check failed for coupon={coupon_code!r}: {e}")
+                logger.error("coupon_usage check failed for coupon=%r: %s", coupon_code, e)
+                return 0, "Kupon holatini tekshirib bo'lmadi, qayta urinib ko'ring"
 
         if c["discount_type"] == "percent":
             pct = max(0, min(100, int(c["discount_value"])))
@@ -515,15 +538,13 @@ async def create_order_api(request: web.Request):
             if items_error:
                 return web.json_response({"error": items_error}, status=400)
 
-            # Phone validation
+            # Phone validation (never stamp phone_verified_at from arbitrary Mini App text input)
             clean_phone = normalize_uz_phone(str(payload.get("phone") or ""))
 
             if clean_phone:
-                existing_phone = (user_data.get("phone") or "").strip() if user_data else ""
                 payload["phone"] = clean_phone
-                # Only update DB phone when changed or unverified to save a round-trip on repeat orders
-                if not (user_data and existing_phone == clean_phone and user_data.get("phone_verified_at")):
-                    await db.verify_user_phone(user_id, clean_phone)
+                if not (user_data and user_data.get("phone_verified_at")):
+                    await db.save_unverified_user_phone(user_id, clean_phone)
             else:
                 existing_clean_phone = normalize_uz_phone((user_data.get("phone") or "") if user_data else "")
                 if existing_clean_phone:
@@ -545,6 +566,15 @@ async def create_order_api(request: web.Request):
                 address = str(payload.get("delivery_address", "")).strip()
                 if len(address) < 6:
                     return web.json_response({"error": "Yetkazib berish manzilini kiriting"}, status=400)
+                clean_loc, zone_err = validate_delivery_location_and_min_order(
+                    get_public_branches(config),
+                    payload.get("location"),
+                    int(calculated_subtotal),
+                    default_radius_km=float(config.DELIVERY_MAX_RADIUS_KM or 15.0),
+                )
+                if zone_err:
+                    return web.json_response({"error": zone_err}, status=400)
+                payload["location"] = clean_loc
                 payload["delivery_fee"] = config.DELIVERY_FEE
 
             try:
@@ -559,10 +589,31 @@ async def create_order_api(request: web.Request):
             except Exception:
                 pass
 
-            # Payment method availability check
+            # Payment method availability & cash-cancellation restriction check
             p_method = str(payload.get("payment_method") or "cash").lower().strip()
             if p_method not in ("cash", "click", "payme"):
                 return web.json_response({"error": "Noto'g'ri to'lov usuli"}, status=400)
+            if p_method == "cash":
+                cash_restricted, _, _, _ = is_user_cash_restricted(user_data)
+                if cash_restricted:
+                    return web.json_response(
+                        {
+                            "error": "Avvalgi naqd buyurtmani bekor qilganingiz sababli naqd to'lov cheklangan. Iltimos, Click yoki Payme orqali to'lang.",
+                            "code": "CASH_PAYMENT_RESTRICTED",
+                        },
+                        status=403,
+                    )
+                if not (user_data and user_data.get("phone_verified_at")):
+                    max_unverified_cash = max(1, int(getattr(config, "UNVERIFIED_MAX_ACTIVE_CASH_ORDERS", 2) or 2))
+                    active_cash = await db.count_active_cash_orders(user_id)
+                    if active_cash >= max_unverified_cash:
+                        return web.json_response(
+                            {
+                                "error": "Telefon raqamingiz tasdiqlanmagani sababli bir vaqtda faol naqd buyurtmalar limiti to'ldi. Telegram orqali telefonni tasdiqlang yoki Click/Payme tanlang.",
+                                "code": "PHONE_VERIFICATION_REQUIRED",
+                            },
+                            status=403,
+                        )
             if p_method in ("click", "payme"):
                 cp_settings = await db.get_click_and_payme_settings()
                 method_error = PaymentService.validate_method_enabled(p_method, cp_settings)
@@ -584,18 +635,22 @@ async def create_order_api(request: web.Request):
 
             if not order or "_error" in order:
                 err_msg = (order or {}).get("_error") if isinstance(order, dict) else None
+                err_code = (order or {}).get("_code") if isinstance(order, dict) else None
+                resp_body = {"error": err_msg or "Buyurtmani yaratib bo'lmadi"}
+                if err_code:
+                    resp_body["code"] = err_code
                 return web.json_response(
-                    {"error": err_msg or "Buyurtmani yaratib bo'lmadi"},
-                    status=400,
+                    resp_body,
+                    status=403 if err_code in ("CASH_PAYMENT_RESTRICTED", "USER_BLOCKED") else 400,
                 )
 
             # Dispatch Telegram notification asynchronously so checkout returns without delay
-            bot = request.app.get("bot")
+            bot = get_app_bot(request.app)
             if bot and config.ADMIN_CHAT_ID:
                 asyncio.create_task(_notify_new_order_admin(bot, order["id"]))
 
             payment_url = ""
-            if p_method in ("click", "payme"):
+            if p_method in ("click", "payme") and int(float(order.get("total") or 0)) > 0:
                 try:
                     order_total = int(float(order.get("total") or 0))
                     return_url = f"{config.MINI_APP_URL}?order_id={order['id']}"
@@ -692,7 +747,29 @@ def verify_admin_token(request: web.Request) -> bool:
     payload = get_admin_payload(request)
     if not payload:
         return False
-    return payload.get("role") != "courier"
+    return payload.get("role") in ("staff", "admin", "superadmin")
+
+
+def verify_superadmin_token(request: web.Request) -> bool:
+    payload = get_admin_payload(request)
+    if not payload:
+        return False
+    return payload.get("role") == "superadmin"
+
+
+def require_admin_role(
+    request: web.Request,
+    allowed_roles: tuple[str, ...] = ("staff", "admin", "superadmin"),
+) -> tuple[dict | None, web.Response | None]:
+    payload = get_admin_payload(request)
+    if not payload or payload.get("role") == "courier":
+        return None, web.json_response({"error": "Unauthorized"}, status=401)
+    if payload.get("role") not in allowed_roles:
+        return None, web.json_response(
+            {"error": "Forbidden: bu amal uchun superadmin huquqi talab qilinadi"},
+            status=403,
+        )
+    return payload, None
 
 
 def check_auth(request: web.Request) -> bool:
@@ -741,10 +818,30 @@ async def get_admin_orders_api(request: web.Request):
     return web.json_response(orders)
 
 
-@routes.post("/api/admin/orders/{id}/status")
-async def update_order_status_api(request: web.Request):
+@routes.get("/api/admin/orders/counts")
+async def get_admin_order_counts_api(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
+    search = request.query.get("search")
+    start_date = request.query.get("start_date")
+    end_date = request.query.get("end_date")
+    try:
+        counts = await db.get_admin_order_counts(
+            search=search,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        return web.json_response(counts)
+    except Exception:
+        logger.exception("Admin order counts query failed")
+        return web.json_response({"error": "Buyurtma sonlarini yuklab bo'lmadi"}, status=503)
+
+
+@routes.post("/api/admin/orders/{id}/status")
+async def update_order_status_api(request: web.Request):
+    payload, err = require_admin_role(request, ("staff", "admin", "superadmin"))
+    if err is not None:
+        return err
     order_id = _clean_order_id(request.match_info["id"])
     data = await _read_json_dict(request)
     if data is None:
@@ -752,10 +849,19 @@ async def update_order_status_api(request: web.Request):
     new_status = str(data.get("status") or "").strip()
     if new_status not in VALID_ORDER_STATUSES:
         return web.json_response({"error": "Noto'g'ri status"}, status=400)
-    success = await db.update_order_status(order_id, new_status)
+    penalize_cash = bool(data.get("penalize_cash", False)) and payload.get("role") in ("admin", "superadmin")
+    success = await db.update_order_status(order_id, new_status, penalize_cash=penalize_cash)
     if not success:
-        return web.json_response({"error": "Buyurtma topilmadi yoki holatni o'zgartirib bo'lmaydi"}, status=400)
-    bot = request.app.get("bot")
+        return web.json_response({"error": "Buyurtma topilmadi yoki holatni o'zgartirib bo'lmaydi"}, status=409)
+    await db.log_admin_audit(
+        int(payload.get("id") or 0),
+        str(payload.get("role") or ""),
+        "order_status_update",
+        "order",
+        order_id,
+        {"status": new_status, "penalize_cash": penalize_cash},
+    )
+    bot = get_app_bot(request.app)
     if bot:
         asyncio.create_task(_notify_customer_order_status(bot, order_id, new_status))
     return web.json_response({"success": True})
@@ -777,6 +883,12 @@ async def assign_courier_api(request: web.Request):
     except (TypeError, ValueError):
         return web.json_response({"error": "Noto'g'ri kuryer ID"}, status=400)
     try:
+        existing_order = await db.get_order_by_id(order_id)
+        if not existing_order:
+            return web.json_response({"error": "Buyurtma topilmadi"}, status=404)
+        addr_low = str(existing_order.get("delivery_address") or "").strip().lower()
+        if addr_low in ("olib ketish", "pickup") or existing_order.get("delivery_type") == "pickup":
+            return web.json_response({"error": "Olib ketish buyurtmasiga kuryer biriktirib bo'lmaydi"}, status=400)
         couriers = await db.get_couriers()
         if not any(int(courier.get("user_id", 0)) == courier_id for courier in couriers):
             return web.json_response({"error": "Kuryer ro'yxatdan topilmadi"}, status=404)
@@ -795,7 +907,7 @@ async def assign_courier_api(request: web.Request):
         if not order:
             raise LookupError(f"Assigned order {order_id} could not be reloaded")
 
-        bot = request.app.get("bot")
+        bot = get_app_bot(request.app)
         if not bot:
             raise RuntimeError("Telegram bot is unavailable")
 
@@ -832,9 +944,9 @@ async def get_couriers_api(request: web.Request):
 
 @routes.post("/api/admin/couriers")
 async def add_courier_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
-    payload = get_admin_payload(request)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     data = await _read_json_dict(request)
     if data is None:
         return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
@@ -850,13 +962,15 @@ async def add_courier_api(request: web.Request):
         return web.json_response({"error": error or "Kuryer qo'shilmadi"}, status=400)
     from bot.middlewares.auth import invalidate_admin_cache
     invalidate_admin_cache(user_id)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "add_courier", "user", str(user_id))
     return web.json_response({"success": True})
 
 
 @routes.delete("/api/admin/couriers/{id}")
 async def remove_courier_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     try:
         courier_id = int(request.match_info["id"])
     except ValueError:
@@ -864,6 +978,7 @@ async def remove_courier_api(request: web.Request):
     success = await db.remove_courier(courier_id)
     from bot.middlewares.auth import invalidate_admin_cache
     invalidate_admin_cache(courier_id)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "remove_courier", "user", str(courier_id))
     return web.json_response({"success": success})
 
 
@@ -916,7 +1031,7 @@ async def update_courier_order_status_api(request: web.Request):
     if not success:
         return web.json_response({"error": "Buyurtma topilmadi yoki sizga biriktirilmagan"}, status=404)
 
-    bot = request.app.get("bot")
+    bot = get_app_bot(request.app)
     if bot:
         asyncio.create_task(_notify_customer_order_status(bot, order_id, new_status))
 
@@ -951,10 +1066,10 @@ async def add_menu_item_api(request: web.Request):
     if not data.get("category_id"):
         return web.json_response({"error": "Category is required"}, status=400)
 
-    item = await db.add_menu_item(data)
+    item, err_msg, err_status = await db.add_menu_item_detailed(data)
     if item:
         return web.json_response(item)
-    return web.json_response({"error": "Failed to create item"}, status=500)
+    return web.json_response({"error": err_msg or "Failed to create item"}, status=err_status)
 
 
 @routes.put("/api/admin/menu/{id}")
@@ -979,19 +1094,21 @@ async def update_menu_item_api(request: web.Request):
 
 @routes.delete("/api/admin/menu/{id}")
 async def delete_menu_item_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     item_id = request.match_info["id"]
     success = await db.delete_menu_item(item_id)
     if not success:
         return web.json_response({"error": "Mahsulot topilmadi"}, status=404)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "delete_menu_item", "menu_item", item_id)
     return web.json_response({"success": True})
 
 
 # ---------------------------------------------------------------------------
 # IMAGE UPLOAD — POST /api/admin/menu/{id}/image
 # ---------------------------------------------------------------------------
-MAX_IMAGE_UPLOAD_BYTES = 12 * 1024 * 1024
+MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
 @routes.post("/api/admin/menu/{id}/image")
@@ -1091,8 +1208,9 @@ async def get_admin_users_api(request: web.Request):
 
 @routes.post("/api/admin/users/{id}/block")
 async def block_user_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     try:
         user_id = int(request.match_info["id"])
     except ValueError:
@@ -1100,13 +1218,15 @@ async def block_user_api(request: web.Request):
     success = await db.update_user_block(user_id, True)
     from bot.middlewares.auth import invalidate_user_cache
     invalidate_user_cache(user_id)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "block_user", "user", str(user_id))
     return web.json_response({"success": success})
 
 
 @routes.post("/api/admin/users/{id}/unblock")
 async def unblock_user_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     try:
         user_id = int(request.match_info["id"])
     except ValueError:
@@ -1114,7 +1234,42 @@ async def unblock_user_api(request: web.Request):
     success = await db.update_user_block(user_id, False)
     from bot.middlewares.auth import invalidate_user_cache
     invalidate_user_cache(user_id)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "unblock_user", "user", str(user_id))
     return web.json_response({"success": success})
+
+
+@routes.post("/api/admin/users/{id}/cash-restriction")
+async def set_user_cash_restriction_api(request: web.Request):
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
+    try:
+        user_id = int(request.match_info["id"])
+    except ValueError:
+        return web.json_response({"error": "Noto'g'ri user ID"}, status=400)
+    data = await _read_json_dict(request)
+    if data is None:
+        return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
+    restricted = bool(data.get("restricted", False))
+    reason = str(data.get("reason") or ("admin_manual" if restricted else "admin_unblocked")).strip()[:200]
+    try:
+        block_hours = max(0, int(data.get("block_hours", 0) or 0))
+    except (TypeError, ValueError):
+        return web.json_response({"error": "block_hours noto'g'ri"}, status=400)
+
+    outcome = await db.set_user_cash_restriction(
+        user_id,
+        restricted,
+        admin_id=int(payload.get("id") or 0),
+        admin_role=str(payload.get("role") or "superadmin"),
+        reason=reason,
+        block_hours=block_hours,
+    )
+    if not outcome or not outcome.get("success"):
+        if (outcome or {}).get("error") == "not_found":
+            return web.json_response({"error": "Foydalanuvchi topilmadi"}, status=404)
+        return web.json_response({"error": "Holatni yangilab bo'lmadi"}, status=500)
+    return web.json_response(outcome)
 
 
 @routes.get("/api/admin/coupons")
@@ -1159,27 +1314,111 @@ async def create_coupon_api(request: web.Request):
     return web.json_response(coupon, status=201)
 
 
+async def _update_coupon_api_impl(request: web.Request):
+    payload, err = require_admin_role(request, ("staff", "admin", "superadmin"))
+    if err is not None:
+        return err
+    coupon_id = request.match_info["id"]
+    data = await _read_json_dict(request)
+    if data is None:
+        return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
+    updates: dict = {}
+    if "is_active" in data:
+        updates["is_active"] = bool(data["is_active"])
+    if "max_uses" in data:
+        try:
+            updates["max_uses"] = max(1, int(data["max_uses"]))
+        except (TypeError, ValueError):
+            return web.json_response({"error": "max_uses noto'g'ri"}, status=400)
+    if "min_order_amount" in data:
+        try:
+            updates["min_order_amount"] = max(0, int(data["min_order_amount"]))
+        except (TypeError, ValueError):
+            return web.json_response({"error": "min_order_amount noto'g'ri"}, status=400)
+    if "discount_value" in data:
+        try:
+            val = int(data["discount_value"])
+            if val <= 0:
+                return web.json_response({"error": "discount_value 0 dan katta bo'lishi kerak"}, status=400)
+            updates["discount_value"] = val
+        except (TypeError, ValueError):
+            return web.json_response({"error": "discount_value noto'g'ri"}, status=400)
+    if "valid_from" in data:
+        updates["valid_from"] = data["valid_from"] or None
+    if "valid_until" in data:
+        updates["valid_until"] = data["valid_until"] or None
+
+    if not updates:
+        return web.json_response({"error": "Yangilash uchun maydon kiritilmagan"}, status=400)
+    updated = await db.update_coupon(coupon_id, updates)
+    if not updated:
+        return web.json_response({"error": "Kupon topilmadi"}, status=404)
+    await db.log_admin_audit(
+        int(payload.get("id") or 0),
+        str(payload.get("role") or ""),
+        "update_coupon",
+        "coupon",
+        coupon_id,
+        {"updated_fields": sorted(updates.keys())},
+    )
+    return web.json_response(updated)
+
+
+@routes.put("/api/admin/coupons/{id}")
+async def update_coupon_put_api(request: web.Request):
+    return await _update_coupon_api_impl(request)
+
+
+@routes.patch("/api/admin/coupons/{id}")
+async def update_coupon_patch_api(request: web.Request):
+    return await _update_coupon_api_impl(request)
+
+
 @routes.delete("/api/admin/coupons/{id}")
 async def delete_coupon_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     coupon_id = request.match_info["id"]
-    success = await db.delete_coupon(coupon_id)
+    success, reason = await db.delete_coupon_detailed(coupon_id)
     if not success:
+        if reason == "in_use":
+            return web.json_response(
+                {"error": "Bu kupon buyurtmalarda ishlatilgan. Uni o'chirish o'rniga nofaol (is_active=false) qilib qo'ying."},
+                status=409,
+            )
         return web.json_response({"error": "Kupon topilmadi"}, status=404)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "delete_coupon", "coupon", coupon_id)
     return web.json_response({"success": True})
 
 
-async def _run_broadcast(bot, msg: str) -> None:
+async def _run_broadcast(bot, msg: str, created_by: int = 0) -> None:
     """Broadcast'ni barcha bloklanmagan foydalanuvchilarga yuboradi."""
-    sent, total = await send_telegram_broadcast(bot, msg)
-    logger.info(f"broadcast.finished sent={sent} total={total}")
+    res = await send_telegram_broadcast_detailed(bot, msg, created_by=created_by)
+    logger.info(
+        "broadcast.finished job_id=%s sent=%s failed=%s blocked=%s total=%s",
+        res.get("job_id"),
+        res.get("sent"),
+        res.get("failed"),
+        res.get("blocked"),
+        res.get("total"),
+    )
+
+
+@routes.get("/api/admin/broadcast/status")
+async def admin_broadcast_status_api(request: web.Request):
+    _, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
+    jobs = await db.get_recent_broadcast_jobs(limit=5)
+    return web.json_response(jobs)
 
 
 @routes.post("/api/admin/broadcast")
 async def admin_broadcast_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     data = await _read_json_dict(request)
     if data is None:
         return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
@@ -1187,10 +1426,12 @@ async def admin_broadcast_api(request: web.Request):
     if not msg:
         return web.json_response({"error": "No message"}, status=400)
 
-    bot = request.app.get("bot")
+    bot = get_app_bot(request.app)
     if not bot:
         return web.json_response({"error": "Bot instance unavailable"}, status=503)
-    asyncio.create_task(_run_broadcast(bot, msg))
+    actor_id = int(payload.get("id") or 0)
+    await db.log_admin_audit(actor_id, str(payload.get("role") or ""), "broadcast", "all_users", None, {"length": len(msg)})
+    asyncio.create_task(_run_broadcast(bot, msg, created_by=actor_id))
     return web.json_response({"success": True, "message": "Yuborish boshlandi"})
 
 
@@ -1225,12 +1466,12 @@ async def upload_payment_receipt_api(request: web.Request):
 
 @routes.post("/api/admin/orders/{id}/confirm-payment")
 async def confirm_payment_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
-    payload = get_admin_payload(request)
+    payload, err = require_admin_role(request, ("staff", "admin", "superadmin"))
+    if err is not None:
+        return err
     order_id = _clean_order_id(request.match_info["id"])
     try:
-        ok = await db.confirm_payment(order_id, payload.get("id", 0) if payload else 0)
+        ok, reason = await db.confirm_payment_detailed(order_id, payload.get("id", 0) if payload else 0)
     except Exception:
         logger.exception("Admin payment confirmation failed for order %s", order_id)
         return web.json_response(
@@ -1238,44 +1479,56 @@ async def confirm_payment_api(request: web.Request):
             status=503,
         )
     if not ok:
+        if reason == "online_payment_managed_by_gateway":
+            return web.json_response({"error": "Click/Payme to'lovi tizim orqali avtomatik tasdiqlanadi"}, status=409)
+        if reason == "order_cancelled":
+            return web.json_response({"error": "Bekor qilingan buyurtma to'lovini tasdiqlab bo'lmaydi"}, status=409)
         return web.json_response({"error": "Buyurtma topilmadi"}, status=404)
     return web.json_response({"success": True})
 
 
 @routes.post("/api/admin/orders/{id}/reject-payment")
 async def reject_payment_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
-    payload = get_admin_payload(request)
+    payload, err = require_admin_role(request, ("staff", "admin", "superadmin"))
+    if err is not None:
+        return err
     order_id = _clean_order_id(request.match_info["id"])
     try:
-        ok = await db.reject_payment(order_id, payload.get("id", 0) if payload else 0)
+        ok, reason = await db.reject_payment_detailed(order_id, payload.get("id", 0) if payload else 0)
     except Exception:
         logger.exception("Admin payment rejection failed for order %s", order_id)
         return web.json_response({"error": "To'lovni rad etib bo'lmadi."}, status=503)
     if not ok:
+        if reason == "online_payment_managed_by_gateway":
+            return web.json_response({"error": "Click/Payme to'lovi tizim orqali boshqariladi"}, status=409)
+        if reason in ("order_cancelled", "already_paid"):
+            return web.json_response({"error": "Bu buyurtma to'lovini rad etib bo'lmaydi"}, status=409)
         return web.json_response({"error": "Buyurtma topilmadi"}, status=404)
     return web.json_response({"success": True})
 
 
 @routes.get("/api/admin/payment-settings")
 async def get_admin_payment_settings_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    _, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     settings = await db.get_payment_settings()
     return web.json_response(settings)
 
 
 @routes.put("/api/admin/payment-settings")
 async def update_admin_payment_settings_api(request: web.Request):
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("superadmin",))
+    if err is not None:
+        return err
     data = await _read_json_dict(request)
     if data is None:
         return web.json_response({"error": "Noto'g'ri JSON"}, status=400)
     ok = await db.update_payment_settings(
         str(data.get("card_number", "") or ""), str(data.get("card_holder", "") or "")
     )
+    if ok:
+        await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "update_payment_settings", "system_settings", "foodcity_bot")
     return web.json_response({"success": ok})
 
 
@@ -1315,12 +1568,16 @@ def setup_cors(app: web.Application) -> None:
     origins = _allowed_cors_origins()
     if origins:
         defaults = {origin: opts for origin in origins}
-    else:
-        if not (config.LOCAL_API_ONLY or config.LOCAL_POLLING):
-            logger.warning(
-                "CORS allowlist is empty in production; falling back to '*'. Set ALLOWED_CORS_ORIGINS / MINI_APP_URL / WEB_APP_URL."
-            )
+        cors = aiohttp_cors.setup(app, defaults=defaults)
+        for route in list(app.router.routes()):
+            cors.add(route)
+    elif config.LOCAL_POLLING or config.LOCAL_API_ONLY:
         defaults = {"*": opts}
-    cors = aiohttp_cors.setup(app, defaults=defaults)
-    for route in list(app.router.routes()):
-        cors.add(route)
+        cors = aiohttp_cors.setup(app, defaults=defaults)
+        for route in list(app.router.routes()):
+            cors.add(route)
+    else:
+        logger.error(
+            "CORS allowlist is empty in production; failing closed (no cross-origin wildcard enabled). "
+            "Set ALLOWED_CORS_ORIGINS / MINI_APP_URL / WEB_APP_URL."
+        )

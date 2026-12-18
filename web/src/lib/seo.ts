@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { getSiteUrl, sanitizeExternalHref, type PublicConfig } from './api';
-import { getLocalizedField, SUPPORTED_LOCALES, type Locale } from './i18n';
+import { getLocalizedField, resolveBrandName, SUPPORTED_LOCALES, type Locale } from './i18n';
 
 export function buildLocaleAlternates(locale: Locale, pathSuffix = ''): Metadata['alternates'] {
   const siteUrl = getSiteUrl();
@@ -33,7 +33,7 @@ export function buildRestaurantJsonLd(config: PublicConfig, locale: Locale): str
   const payload: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Restaurant',
-    name: config.site_name || 'Food City',
+    name: resolveBrandName(config.site_name),
     url: `${siteUrl}/${locale}`,
     servesCuisine: ['Fast Food', 'Uzbek', 'Turkish'],
     priceRange: '$$',

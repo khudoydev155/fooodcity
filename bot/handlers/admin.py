@@ -11,7 +11,7 @@ from aiogram.types import CallbackQuery, ContentType, InlineKeyboardButton, Inli
 
 from bot.config import config
 from bot.database import db
-from bot.middlewares.auth import invalidate_user_cache, is_admin
+from bot.middlewares.auth import get_cached_role, invalidate_user_cache, is_admin
 from bot.services.image_service import ImageService, ImageServiceError
 from bot.utils.broadcast import send_telegram_broadcast
 from bot.utils.orders import clean_order_id
@@ -85,7 +85,7 @@ async def admin_cmd(message: Message, **kwargs):
     if not await is_admin(message.from_user.id):
         return
     await message.answer(
-        "🍔 <b>FOOOD CITY — Admin Panel</b>\n\nBoshqarish uchun bo'limni tanlang:",
+        "🍔 <b>GUSTO — Admin Panel</b>\n\nBoshqarish uchun bo'limni tanlang:",
         parse_mode="HTML",
         reply_markup=_admin_main_keyboard(),
     )
@@ -607,8 +607,8 @@ async def adm_user_det(call: CallbackQuery, **kwargs):
 
 @router.callback_query(F.data.startswith("adm_ublock_"))
 async def adm_ublock(call: CallbackQuery, **kwargs):
-    if not await is_admin(call.from_user.id):
-        await call.answer("Ruxsat yo'q", show_alert=True)
+    if await get_cached_role(call.from_user.id) != "superadmin":
+        await call.answer("Bu amal faqat superadmin uchun!", show_alert=True)
         return
     try:
         u_id = int(call.data.replace("adm_ublock_", ""))
@@ -627,8 +627,8 @@ async def adm_ublock(call: CallbackQuery, **kwargs):
 # --- BROADCAST ---
 @router.callback_query(F.data == "adm_broadcast")
 async def adm_br_start(call: CallbackQuery, state: FSMContext, **kwargs):
-    if not await is_admin(call.from_user.id):
-        await call.answer("Ruxsat yo'q", show_alert=True)
+    if await get_cached_role(call.from_user.id) != "superadmin":
+        await call.answer("Broadcast faqat superadmin uchun!", show_alert=True)
         return
     await call.answer()
     await state.set_state(BroadcastStates.message)
@@ -657,9 +657,9 @@ async def adm_br_msg(message: Message, state: FSMContext, **kwargs):
 
 @router.callback_query(F.data == "adm_br_send", BroadcastStates.confirm)
 async def adm_br_send(call: CallbackQuery, state: FSMContext, bot: Bot, **kwargs):
-    if not await is_admin(call.from_user.id):
+    if await get_cached_role(call.from_user.id) != "superadmin":
         await state.clear()
-        await call.answer("Ruxsat yo'q", show_alert=True)
+        await call.answer("Broadcast faqat superadmin uchun!", show_alert=True)
         return
     d = await state.get_data()
     msg = d.get("m", "")
@@ -789,7 +789,7 @@ async def adm_main(call: CallbackQuery, state: FSMContext, **kwargs):
         return
     await state.clear()
     await call.message.edit_text(
-        "🍔 <b>FOOOD CITY — Admin Panel</b>\n\nBoshqarish uchun bo'limni tanlang:",
+        "🍔 <b>GUSTO — Admin Panel</b>\n\nBoshqarish uchun bo'limni tanlang:",
         parse_mode="HTML",
         reply_markup=_admin_main_keyboard(),
     )

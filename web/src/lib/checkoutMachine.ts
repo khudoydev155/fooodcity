@@ -1,4 +1,4 @@
-import type { WebQuoteResponse, WebSessionUser } from './api';
+import type { PaymentMethodsStatus, WebQuoteResponse, WebSessionUser } from './api';
 
 export type FulfillmentMode = 'delivery' | 'pickup';
 export type PaymentMethod = 'cash' | 'click' | 'payme';
@@ -269,6 +269,9 @@ export function isSubmitDisabled(params: {
   deliveryAddress: string;
   zoneAllowed: boolean;
   couponCodeInput: string;
+  paymentMethod?: PaymentMethod;
+  cashRestricted?: boolean;
+  paymentMethods?: PaymentMethodsStatus;
 }): boolean {
   if (!params.storeOpen) return true;
   if (params.authStatus !== 'verified') return true;
@@ -277,6 +280,12 @@ export function isSubmitDisabled(params: {
   if (params.quoting || !params.quote) return true;
   if (!params.zoneAllowed) return true;
   if (params.fulfillmentMode === 'delivery' && params.deliveryAddress.trim().length < 6) {
+    return true;
+  }
+  if (params.cashRestricted && params.paymentMethod === 'cash') {
+    return true;
+  }
+  if (params.paymentMethods && params.paymentMethod && !params.paymentMethods[params.paymentMethod]) {
     return true;
   }
   return false;

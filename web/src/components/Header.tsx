@@ -7,7 +7,7 @@ import { ArrowRight, Check, Menu as MenuIcon, Moon, ShoppingBag, Sun, X } from '
 import { BrandLogo } from './BrandLogo';
 import { Button } from './ui/button';
 import { useCart } from '@/context/CartContext';
-import { DICTIONARY, formatPrice, getLocalizedField, getMessages, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
+import { DICTIONARY, formatPrice, getLocalizedField, getMessages, resolveBrandName, SUPPORTED_LOCALES, type Locale } from '@/lib/i18n';
 
 const THEME_STORAGE_KEY = 'foodcity_web_theme';
 const THEME_EVENT = 'foodcity-theme-change';
@@ -35,6 +35,7 @@ function getThemeSnapshot(): 'light' | 'dark' {
 }
 
 export function Header({ locale, siteName }: { locale: Locale; siteName: string }) {
+  const displayName = resolveBrandName(siteName);
   const pathname = usePathname() || `/${locale}`;
   const t = getMessages(locale);
   const { hydrated, availableCount, subtotal, lastAdded, dismissAddedToast } = useCart();
@@ -112,6 +113,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
   const isMenu = pathname.startsWith(`/${locale}/menu`);
   const isPromos = pathname.startsWith(`/${locale}/promos`);
   const isBranches = pathname.startsWith(`/${locale}/branches`);
+  const isOrders = pathname.startsWith(`/${locale}/orders`);
   const isCart = pathname.startsWith(`/${locale}/cart`);
   const isCheckout = pathname.startsWith(`/${locale}/checkout`);
 
@@ -139,7 +141,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
               className="rounded-xl"
               onClick={() => setMobileMenuOpen(false)}
             >
-              <BrandLogo siteName={siteName} subtitle={t.brandTagline} />
+              <BrandLogo siteName={displayName} subtitle={t.brandTagline} />
             </Link>
 
             <nav aria-label={t.header.menuToggle} className="hidden items-center gap-1.5 lg:flex">
@@ -186,6 +188,17 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                 }`}
               >
                 {t.nav.branches}
+              </Link>
+              <Link
+                href={`/${locale}/orders`}
+                aria-current={isOrders ? 'page' : undefined}
+                className={`rounded-xl px-3.5 py-2 text-sm font-extrabold transition-all duration-150 ${
+                  isOrders
+                    ? 'bg-[var(--primary)]/12 text-[var(--primary-text)] shadow-2xs'
+                    : 'text-[var(--text2)] hover:bg-[var(--chip-bg)] hover:text-[var(--text)]'
+                }`}
+              >
+                {t.nav.orders}
               </Link>
             </nav>
           </div>
@@ -249,7 +262,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
               {hydrated && availableCount > 0 ? (
                 <span
                   key={badgePopKey}
-                  className="fc-animate-pop inline-flex items-center gap-1.5 rounded-lg bg-white/22 px-2 py-0.5 text-xs font-black tabular-nums"
+                  className="fc-animate-pop inline-flex items-center gap-1.5 rounded-lg bg-[#161211]/12 px-2 py-0.5 text-xs font-black tabular-nums"
                 >
                   <span>{availableCount}</span>
                   <span className="hidden lg:inline">• {formatPrice(subtotal, locale)}</span>
@@ -279,7 +292,7 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
         {/* Animated Mobile Dropdown Panel */}
         <div
           id="mobile-nav-drawer"
-          className="fc-collapse bg-[var(--card-bg)] md:hidden"
+          className="fc-collapse bg-[var(--card-bg)] lg:hidden"
           data-open={mobileMenuOpen ? 'true' : 'false'}
           aria-hidden={!mobileMenuOpen}
         >
@@ -333,6 +346,18 @@ export function Header({ locale, siteName }: { locale: Locale; siteName: string 
                   }`}
                 >
                   {t.nav.branches}
+                </Link>
+                <Link
+                  href={`/${locale}/orders`}
+                  tabIndex={mobileMenuOpen ? 0 : -1}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={`rounded-xl px-3.5 py-2.5 text-sm font-bold transition-colors ${
+                    isOrders
+                      ? 'bg-[var(--primary)]/12 text-[var(--primary-text)]'
+                      : 'text-[var(--text)] hover:bg-[var(--chip-bg)]'
+                  }`}
+                >
+                  {t.nav.orders}
                 </Link>
                 <Link
                   href={`/${locale}/cart`}

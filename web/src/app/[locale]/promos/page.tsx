@@ -7,7 +7,7 @@ import { BurgerMark } from '@/components/BurgerMark';
 import { MotionReveal } from '@/components/MotionReveal';
 import {
   buildMenuRedirectHref,
-  fetchPromotions,
+  fetchPromotionsSafe,
   resolveMediaUrl,
   sanitizeExternalHref,
 } from '@/lib/api';
@@ -40,7 +40,7 @@ export default async function PromotionsPage({
   const { locale: rawLocale } = await params;
   const locale: Locale = isLocale(rawLocale) ? rawLocale : 'uz';
   const t = getMessages(locale);
-  const promotions = await fetchPromotions();
+  const promotions = await fetchPromotionsSafe();
 
   return (
     <div className="page-gutter space-y-8 py-8 sm:py-12">

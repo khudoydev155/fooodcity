@@ -16,7 +16,7 @@ from aiogram.types import (
 )
 
 from bot.config import config
-from bot.database import db
+from bot.database import db, is_user_cash_restricted
 from bot.middlewares.i18n import set_cached_lang
 from bot.services.otp_service import normalize_uz_phone
 
@@ -89,15 +89,15 @@ async def cmd_start(message: Message):
         nonce_lang = started.get("lang") or "uz"
         prompt_map = {
             "uz": (
-                "🔐 <b>Food City veb-saytiga kirishni tasdiqlash</b>\n\n"
+                "🔐 <b>GUSTO veb-saytiga kirishni tasdiqlash</b>\n\n"
                 "Buyurtmani davom ettirish uchun pastdagi tugma orqali o'z telefon raqamingizni ulashing."
             ),
             "ru": (
-                "🔐 <b>Подтверждение входа на сайт Food City</b>\n\n"
+                "🔐 <b>Подтверждение входа на сайт GUSTO</b>\n\n"
                 "Нажмите кнопку ниже, чтобы подтвердить ваш номер телефона и продолжить заказ."
             ),
             "en": (
-                "🔐 <b>Confirm your Food City web sign-in</b>\n\n"
+                "🔐 <b>Confirm your GUSTO web sign-in</b>\n\n"
                 "Tap the button below to share your own Telegram phone number and continue your order."
             ),
         }
@@ -117,7 +117,7 @@ async def cmd_start(message: Message):
 
     welcome_text = (
         f"👋 <b>Assalomu alaykum, {escape(message.from_user.full_name)}!</b>\n\n"
-        "Food City fast-food kafesining rasmiy botiga xush kelibsiz.\n"
+        "GUSTO fast-food kafesining rasmiy botiga xush kelibsiz.\n"
         "Pastdagi tugma orqali menyuni ochib, buyurtma berishingiz mumkin."
     )
     await message.answer(
@@ -270,6 +270,7 @@ async def cmd_profile(message: Message):
     if not u:
         await message.answer("Profil ma'lumotlarini yuklab bo'lmadi.")
         return
+    cash_restricted, _, _, _ = is_user_cash_restricted(u)
     text = (
         f"👤 <b>{escape(str(u.get('full_name') or message.from_user.full_name))}</b>\n"
         f"📞 Telefon: {escape(str(u.get('phone') or 'Ulanmagan'))}\n"
@@ -277,6 +278,8 @@ async def cmd_profile(message: Message):
         f"💰 Jami xarajat: <b>{u.get('total_spent', 0):,} so'm</b>\n"
         f"💎 Sodiqlik ballari: <b>{u.get('loyalty_points', 0)} ball</b>"
     )
+    if cash_restricted:
+        text += "\n⚠️ Naqd to'lov: <b>Cheklangan</b> (avvalgi naqd buyurtma bekor qilingan, Click/Payme mavjud)"
     await message.answer(text, parse_mode="HTML", reply_markup=order_keyboard())
 
 

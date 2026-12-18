@@ -7,34 +7,36 @@
   --telegram-content-safe-area-bottom: 0px;
   --app-safe-area-top: max(env(safe-area-inset-top, 0px), var(--telegram-safe-area-top), var(--telegram-content-safe-area-top));
   --app-safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--telegram-safe-area-bottom), var(--telegram-content-safe-area-bottom));
-  --primary: #F32227;
-  --secondary: #FF4B35;
-  --accent: #FFB800;
-  --accent-text: #965500;
-  --bg: #FFFFFF;
+  --primary: #A60D12;
+  --secondary: #D94E1F;
+  --accent: #F4A900;
+  --accent-text: #8C5800;
+  --bg: #F5F2ED;
   --card-bg: #FFFFFF;
-  --text: #171C20;
-  --text2: #737A80;
-  --border: rgba(23, 28, 32, 0.1);
-  --chip-bg: #F3F4F5;
-  --chip-border: rgba(23, 28, 32, 0.08);
-  --success: #00C853;
-  --gradient: linear-gradient(135deg, #E8001C, #FF6B00);
-  --shadow: 0 8px 28px rgba(232,0,28,0.2);
+  --text: #161211;
+  --text2: #574C47;
+  --border: rgba(22, 18, 17, 0.11);
+  --chip-bg: #EAE4DC;
+  --chip-border: rgba(22, 18, 17, 0.12);
+  --success: #16794B;
+  --gradient: linear-gradient(135deg, #B51016, #7E080C);
+  --shadow: 0 10px 28px rgba(166, 13, 18, 0.22);
   color-scheme: light;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #11151A;
-  --card-bg: #1B2229;
-  --text: #F4F6F8;
-  --text2: #AAB3BB;
-  --accent-text: #FFB800;
-  --border: rgba(255, 255, 255, 0.12);
-  --chip-bg: #202830;
-  --chip-border: rgba(255, 255, 255, 0.1);
-  --shadow: 0 8px 28px rgba(0, 0, 0, 0.3);
+  --primary: #D9262C;
+  --secondary: #EE6C3B;
+  --bg: #141110;
+  --card-bg: #251F1C;
+  --text: #FAF6F0;
+  --text2: #C7BBB2;
+  --accent-text: #FFB829;
+  --border: rgba(250, 246, 240, 0.13);
+  --chip-bg: #302824;
+  --chip-border: rgba(250, 246, 240, 0.15);
+  --shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
 }
 
 * {
@@ -425,7 +427,7 @@ body,
 /* FLOATING CART BAR */
 .cart-bar {
   position: fixed;
-  bottom: 85px;
+  bottom: calc(82px + var(--app-safe-area-bottom));
   left: 16px;
   right: 16px;
   background: var(--gradient);
@@ -726,6 +728,28 @@ body,
   background: #FFB800;
 }
 
+.payment-option:disabled,
+.payment-option.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+  transform: none !important;
+}
+
+.payment-restricted-alert {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 184, 0, 0.12);
+  border: 1px solid rgba(255, 184, 0, 0.35);
+  color: #ffd56b;
+  font-size: 12px;
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .payment-cta-button {
   display: flex;
   align-items: center;
@@ -775,6 +799,12 @@ body,
 .payment-status-box.paid {
   background: rgba(0, 200, 83, 0.12);
   border: 1px solid rgba(0, 200, 83, 0.5);
+}
+
+.payment-status-box.rejected,
+.payment-status-box.cancelled {
+  background: rgba(217, 38, 44, 0.1);
+  border: 1px solid rgba(217, 38, 44, 0.4);
 }
 
 .payment-pulse {
@@ -912,7 +942,7 @@ body,
   padding: 12px;
   border: 0;
   border-radius: 12px;
-  background: linear-gradient(135deg, #E8001C, #FF6B00);
+  background: var(--gradient);
   color: #fff;
   font: inherit;
   font-weight: 800;
@@ -946,8 +976,8 @@ body,
 }
 
 .summary-card-new {
-  background: rgba(255,107,0,0.1);
-  border: 1px solid rgba(255,107,0,0.3);
+  background: rgba(166, 13, 18, 0.08);
+  border: 1px solid rgba(166, 13, 18, 0.24);
   padding: 20px;
   border-radius: 24px;
   margin-top: 12px;

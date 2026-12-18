@@ -19,10 +19,12 @@ import {
 } from 'lucide-react';
 import { CashLogo, ClickLogo, PaymeLogo } from './PaymentBadges';
 import { TelegramVerifyStep } from './TelegramVerifyStep';
+import { Alert } from './ui/alert';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input, Textarea } from './ui/input';
+import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import { useCart } from '@/context/CartContext';
 import {
@@ -59,6 +61,15 @@ function generateIdempotencyKey(): string {
   return `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const PENDING_ORDER_STORAGE_KEY = 'gusto_pending_web_order';
+
+interface PendingWebOrder {
+  orderId: string;
+  trackingToken: string;
+  method: PaymentMethod;
+  paymentUrl: string | null;
+}
+
 function defaultPaymentMethod(methods: PaymentMethodsStatus): PaymentMethod {
   if (methods.click) return 'click';
   if (methods.payme) return 'payme';
@@ -71,17 +82,17 @@ function CheckoutSkeleton() {
       <div className="space-y-5 lg:col-span-7">
         {[0, 1, 2].map((idx) => (
           <Card key={idx} className="space-y-4 p-6">
-            <div className="fc-skeleton h-5 w-1/3 rounded-lg" />
-            <div className="fc-skeleton h-11 w-full rounded-2xl" />
-            <div className="fc-skeleton h-11 w-2/3 rounded-2xl" />
+            <Skeleton className="h-5 w-1/3 rounded-lg" />
+            <Skeleton className="h-11 w-full rounded-2xl" />
+            <Skeleton className="h-11 w-2/3 rounded-2xl" />
           </Card>
         ))}
       </div>
       <div className="lg:col-span-5">
         <Card className="space-y-4 p-6">
-          <div className="fc-skeleton h-5 w-1/2 rounded-lg" />
-          <div className="fc-skeleton h-20 w-full rounded-2xl" />
-          <div className="fc-skeleton h-13 w-full rounded-2xl" />
+          <Skeleton className="h-5 w-1/2 rounded-lg" />
+          <Skeleton className="h-20 w-full rounded-2xl" />
+          <Skeleton className="h-13 w-full rounded-2xl" />
         </Card>
       </div>
     </div>
@@ -118,6 +129,7 @@ export function CheckoutPageView({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(() =>
     defaultPaymentMethod(initialPaymentMethods),
   );
+  const [cashRestrictionOverride, setCashRestrictionOverride] = useState<string | null>(null);
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>('delivery');
   const [customerName, setCustomerName] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
@@ -131,6 +143,7 @@ export function CheckoutPageView({
   const [quote, setQuote] = useState<WebQuoteResponse | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [pendingOrder, setPendingOrder] = useState<PendingWebOrder | null>(null);
 
   const quoteAbortRef = useRef<AbortController | null>(null);
 
@@ -139,15 +152,69 @@ export function CheckoutPageView({
     [items],
   );
 
-  const storeOpen = config.is_active !== false;
-  const zoneResult = useMemo(
-    () => (fulfillmentMode === 'delivery' ? checkDeliveryZone(coords) : { allowed: true }),
-    [fulfillmentMode, coords],
+  const cashRestricted = Boolean(
+    cashRestrictionOverride !== null ||
+      quote?.cash_restricted ||
+      authState.user?.cash_restricted,
   );
+  const cashRestrictedReason =
+    cashRestrictionOverride ||
+    quote?.cash_restricted_reason ||
+    authState.user?.cash_restricted_reason ||
+    null;
+  const effectivePaymentMethod: PaymentMethod =
+    paymentMethod === 'cash' && cashRestricted
+      ? paymentMethods.click
+        ? 'click'
+        : paymentMethods.payme
+          ? 'payme'
+          : 'cash'
+      : paymentMethod;
+
+  const storeOpen = config.is_active !== false;
+  const maxRadiusKm = config.delivery.max_radius_km ?? 15;
+  const zoneResult = useMemo(
+    () =>
+      fulfillmentMode === 'delivery'
+        ? checkDeliveryZone(coords, config.branches, maxRadiusKm)
+        : { allowed: true },
+    [fulfillmentMode, coords, config.branches, maxRadiusKm],
+  );
+  const currentSubtotal = useMemo(
+    () => quote?.subtotal ?? availableItems.reduce((s, i) => s + i.price * i.qty, 0),
+    [quote?.subtotal, availableItems],
+  );
+  const minOrderRequired = useMemo(() => {
+    if (fulfillmentMode !== 'delivery') return 0;
+    const mins = (config.branches || [])
+      .filter((b) => b.is_active !== false && b.delivery_enabled !== false && Number(b.min_order_amount) > 0)
+      .map((b) => Number(b.min_order_amount));
+    return mins.length > 0 ? Math.min(...mins) : 0;
+  }, [fulfillmentMode, config.branches]);
+  const minOrderError =
+    minOrderRequired > 0 && currentSubtotal > 0 && currentSubtotal < minOrderRequired
+      ? `${ct.minOrderErrorPrefix}: ${formatPrice(minOrderRequired, locale)}`
+      : null;
 
   useEffect(() => {
     let active = true;
     const init = async () => {
+      try {
+        const rawPending = window.localStorage.getItem(PENDING_ORDER_STORAGE_KEY);
+        if (rawPending) {
+          const parsed = JSON.parse(rawPending) as Partial<PendingWebOrder>;
+          if (parsed?.orderId) {
+            setPendingOrder({
+              orderId: String(parsed.orderId),
+              trackingToken: String(parsed.trackingToken || ''),
+              method: (parsed.method as PaymentMethod) || 'click',
+              paymentUrl: parsed.paymentUrl || null,
+            });
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
       try {
         const meRes = await fetch('/api/session/me', { cache: 'no-store' });
         if (!active) return;
@@ -189,10 +256,10 @@ export function CheckoutPageView({
         deliveryAddress,
         couponCode: appliedCoupon,
         usePoints,
-        paymentMethod,
+        paymentMethod: effectivePaymentMethod,
         note,
       }),
-    [availableItems, fulfillmentMode, deliveryAddress, appliedCoupon, usePoints, paymentMethod, note],
+    [availableItems, fulfillmentMode, deliveryAddress, appliedCoupon, usePoints, effectivePaymentMethod, note],
   );
 
   useEffect(() => {
@@ -271,8 +338,11 @@ export function CheckoutPageView({
     quote,
     fulfillmentMode,
     deliveryAddress,
-    zoneAllowed: zoneResult.allowed,
+    zoneAllowed: zoneResult.allowed && !minOrderError,
     couponCodeInput: promoInput,
+    paymentMethod: effectivePaymentMethod,
+    cashRestricted,
+    paymentMethods,
   });
 
   const handleApplyPromo = (e: React.FormEvent) => {
@@ -312,7 +382,7 @@ export function CheckoutPageView({
           note: note.trim(),
           coupon_code: quote?.coupon_valid ? quote.coupon_code : undefined,
           use_points: usePoints,
-          payment_method: paymentMethod,
+          payment_method: effectivePaymentMethod,
           customer_name: customerName.trim() || authState.user?.full_name || 'Mijoz',
           language: locale,
         }),
@@ -321,6 +391,7 @@ export function CheckoutPageView({
       const data = (await res.json().catch(() => ({}))) as {
         success?: boolean;
         error?: string;
+        code?: string;
         order?: { id: string; tracking_token?: string };
         payment_url?: string;
       };
@@ -328,6 +399,15 @@ export function CheckoutPageView({
       if (res.status === 401) {
         dispatchAuth({ type: 'LOGGED_OUT' });
         dispatchSub({ type: 'SUBMIT_FAILED', error: ct.verifyRequiredHint });
+        return;
+      }
+
+      if (res.status === 403 && data.code === 'CASH_PAYMENT_RESTRICTED') {
+        const msg = data.error || ct.paymentMethods.cashRestrictedBanner;
+        setCashRestrictionOverride(msg);
+        if (paymentMethods.click) setPaymentMethod('click');
+        else if (paymentMethods.payme) setPaymentMethod('payme');
+        dispatchSub({ type: 'SUBMIT_FAILED', error: msg });
         return;
       }
 
@@ -364,7 +444,20 @@ export function CheckoutPageView({
 
       clearCart();
 
-      if ((paymentMethod === 'click' || paymentMethod === 'payme') && payUrl) {
+      if ((effectivePaymentMethod === 'click' || effectivePaymentMethod === 'payme') && payUrl) {
+        try {
+          window.localStorage.setItem(
+            PENDING_ORDER_STORAGE_KEY,
+            JSON.stringify({
+              orderId: data.order.id,
+              trackingToken,
+              method: effectivePaymentMethod,
+              paymentUrl: payUrl,
+            }),
+          );
+        } catch {
+          // ignore storage failures
+        }
         window.location.assign(payUrl);
         return;
       }
@@ -427,7 +520,7 @@ export function CheckoutPageView({
     { num: '01', label: ct.auth.phoneLabel, done: step1Done },
     { num: '02', label: ct.fulfillmentTitle, done: step2Done },
     { num: '03', label: ct.promoLabel, done: Boolean(quote?.coupon_valid || usePoints) },
-    { num: '04', label: ct.paymentTitle, done: Boolean(paymentMethod) },
+    { num: '04', label: ct.paymentTitle, done: Boolean(effectivePaymentMethod) },
   ];
 
   return (
@@ -460,32 +553,65 @@ export function CheckoutPageView({
         ))}
       </div>
 
+      {/* Pending Online Order Recovery Banner */}
+      {pendingOrder ? (
+        <Alert variant="warning" className="fc-animate-fade-in flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-sm font-black text-[var(--text)]">
+              {ct.pendingOrderTitle} (#{pendingOrder.orderId})
+            </p>
+            <p className="text-xs text-[var(--text2)]">{ct.pendingOrderBody}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/${locale}/orders/${encodeURIComponent(pendingOrder.orderId)}${
+                pendingOrder.trackingToken
+                  ? `?token=${encodeURIComponent(pendingOrder.trackingToken)}`
+                  : ''
+              }`}
+              className="brand-gradient rounded-xl px-3.5 py-2 text-xs font-black text-white"
+            >
+              {ct.pendingOrderBtn}
+            </Link>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setPendingOrder(null);
+                try {
+                  window.localStorage.removeItem(PENDING_ORDER_STORAGE_KEY);
+                } catch {
+                  // ignore
+                }
+              }}
+            >
+              {ct.dismissBtn}
+            </Button>
+          </div>
+        </Alert>
+      ) : null}
+
       {/* Store Closed Gate */}
       {!storeOpen ? (
-        <div
-          role="alert"
-          className="fc-animate-scale-in rounded-3xl border border-[var(--primary)]/40 bg-[var(--primary)]/10 p-5 text-[var(--primary-text)]"
-        >
+        <Alert variant="destructive" className="fc-animate-scale-in flex-col gap-1 p-5">
           <p className="text-base font-black">{ct.storeClosedTitle}</p>
-          <p className="mt-1 text-sm font-semibold">
+          <p className="text-sm font-semibold">
             {config.disabled_message || ct.storeClosedFallback}
           </p>
-        </div>
+        </Alert>
       ) : null}
 
       {/* Cart Conflict / Sync Warning */}
       {subState.phase === 'cart_conflict' ||
       (syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0)) ? (
-        <div
-          role="alert"
-          className="fc-animate-scale-in flex items-start gap-3 rounded-3xl border border-[var(--accent)]/60 bg-[var(--accent)]/12 p-4 text-xs"
-        >
+        <Alert variant="warning" className="fc-animate-scale-in">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
           <div className="space-y-1">
             <p className="font-black text-[var(--accent-text)]">{ct.conflictTitle}</p>
             {subState.error ? <p className="font-semibold text-[var(--text)]">{subState.error}</p> : null}
           </div>
-        </div>
+        </Alert>
       ) : null}
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -586,6 +712,23 @@ export function CheckoutPageView({
                   </p>
                 ) : null}
 
+                {!zoneResult.allowed ? (
+                  <Alert variant="destructive" role="alert">
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <p className="text-xs font-bold">
+                      {ct.zoneBlockedError}
+                      {zoneResult.reason ? ` (${zoneResult.reason})` : ''}
+                    </p>
+                  </Alert>
+                ) : null}
+
+                {minOrderError ? (
+                  <Alert variant="warning" role="alert">
+                    <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <p className="text-xs font-bold">{minOrderError}</p>
+                  </Alert>
+                ) : null}
+
                 {mapOpen ? (
                   <AddressMapPicker
                     locale={locale}
@@ -681,6 +824,11 @@ export function CheckoutPageView({
                 <p role="alert" className="text-xs font-bold text-[var(--primary-text)]">
                   {quote.coupon_error}
                 </p>
+              ) : promoInput.trim().length > 0 &&
+                promoInput.trim().toUpperCase() !== (appliedCoupon || '') ? (
+                <p className="text-xs font-semibold text-[var(--accent-text)]">
+                  {ct.unappliedPromoWarning}
+                </p>
               ) : null}
             </form>
 
@@ -719,20 +867,29 @@ export function CheckoutPageView({
             </div>
             <div className="grid gap-3 sm:grid-cols-3" role="radiogroup" aria-label={ct.paymentTitle}>
               {enabledPayments.map((method) => {
-                const selected = paymentMethod === method;
+                const isCashDisabled = method === 'cash' && cashRestricted;
+                const selected = effectivePaymentMethod === method && !isCashDisabled;
                 const label = ct.paymentMethods[method];
-                const sub = ct.paymentMethods[`${method}Sub` as keyof typeof ct.paymentMethods];
+                const sub = isCashDisabled
+                  ? ct.paymentMethods.cashRestrictedSub
+                  : ct.paymentMethods[`${method}Sub` as keyof typeof ct.paymentMethods];
                 return (
                   <button
                     key={method}
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    onClick={() => setPaymentMethod(method)}
-                    className={`relative flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 active:scale-[0.98] ${
-                      selected
-                        ? 'border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)] shadow-xs'
-                        : 'border-[var(--border)] bg-[var(--bg-soft)] hover:border-[var(--primary)]/40 hover:bg-[var(--card-bg)]'
+                    aria-disabled={isCashDisabled}
+                    disabled={isCashDisabled}
+                    onClick={() => {
+                      if (!isCashDisabled) setPaymentMethod(method);
+                    }}
+                    className={`relative flex items-center gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 ${
+                      isCashDisabled
+                        ? 'cursor-not-allowed border-[var(--border)] bg-[var(--bg-soft)] opacity-50 grayscale'
+                        : selected
+                          ? 'cursor-pointer border-[var(--primary)] bg-[var(--primary)]/8 ring-1 ring-[var(--primary)] shadow-xs active:scale-[0.98]'
+                          : 'cursor-pointer border-[var(--border)] bg-[var(--bg-soft)] hover:border-[var(--primary)]/40 hover:bg-[var(--card-bg)] active:scale-[0.98]'
                     }`}
                   >
                     {method === 'click' ? (
@@ -758,6 +915,14 @@ export function CheckoutPageView({
                 );
               })}
             </div>
+            {cashRestricted ? (
+              <Alert variant="warning" role="alert">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="text-xs font-semibold">
+                  {cashRestrictedReason || ct.paymentMethods.cashRestrictedBanner}
+                </p>
+              </Alert>
+            ) : null}
           </Card>
         </div>
 

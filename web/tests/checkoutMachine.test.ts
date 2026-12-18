@@ -168,6 +168,30 @@ describe('isSubmitDisabled guards', () => {
     expect(isSubmitDisabled({ ...base, fulfillmentMode: 'pickup', deliveryAddress: '' })).toBe(false);
     expect(isSubmitDisabled({ ...base, submissionPhase: 'submitting' })).toBe(true);
     expect(isSubmitDisabled({ ...base, zoneAllowed: false })).toBe(true);
+    expect(
+      isSubmitDisabled({
+        ...base,
+        cashRestricted: true,
+        paymentMethod: 'cash',
+        paymentMethods: { cash: true, click: true, payme: false },
+      }),
+    ).toBe(true);
+    expect(
+      isSubmitDisabled({
+        ...base,
+        cashRestricted: true,
+        paymentMethod: 'click',
+        paymentMethods: { cash: true, click: true, payme: false },
+      }),
+    ).toBe(false);
+    expect(
+      isSubmitDisabled({
+        ...base,
+        cashRestricted: false,
+        paymentMethod: 'payme',
+        paymentMethods: { cash: true, click: true, payme: false },
+      }),
+    ).toBe(true);
   });
 });
 

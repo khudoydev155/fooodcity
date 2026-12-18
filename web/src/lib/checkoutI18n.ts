@@ -33,6 +33,12 @@ export interface CheckoutMessages {
   applyPromoBtn: string;
   clearPromoBtn: string;
   promoApplied: string;
+  unappliedPromoWarning: string;
+  minOrderErrorPrefix: string;
+  pendingOrderTitle: string;
+  pendingOrderBody: string;
+  pendingOrderBtn: string;
+  dismissBtn: string;
   loyaltyTitle: string;
   loyaltySubtitle: string;
   loyaltyAvailablePrefix: string;
@@ -41,6 +47,8 @@ export interface CheckoutMessages {
   paymentMethods: {
     cash: string;
     cashSub: string;
+    cashRestrictedSub: string;
+    cashRestrictedBanner: string;
     click: string;
     clickSub: string;
     payme: string;
@@ -123,6 +131,21 @@ export interface CheckoutMessages {
       failed: string;
       cancelled: string;
     };
+    pollWarning: string;
+    rateTitle: string;
+    rateThanks: string;
+    rateError: string;
+  };
+  ordersHistory: {
+    title: string;
+    subtitle: string;
+    loading: string;
+    authHint: string;
+    emptyTitle: string;
+    emptyBody: string;
+    emptyCta: string;
+    viewOrderBtn: string;
+    error: string;
   };
 }
 
@@ -160,6 +183,12 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     applyPromoBtn: "Qo'llash",
     clearPromoBtn: 'Tozalash',
     promoApplied: 'Promokod qo‘llandi',
+    unappliedPromoWarning: 'Promokodni qo‘llash uchun "Qo\'llash" tugmasini bosing.',
+    minOrderErrorPrefix: 'Minimal buyurtma summasi',
+    pendingOrderTitle: 'Tugallanmagan onlayn to‘lovli buyurtmangiz bor',
+    pendingOrderBody: 'Oldingi buyurtmangiz holatini kuzating yoki to‘lovni yakunlang.',
+    pendingOrderBtn: 'Buyurtmaga qaytish',
+    dismissBtn: 'Yopish',
     loyaltyTitle: 'Bonus ballardan foydalanish',
     loyaltySubtitle: 'Server jami summaning 30% igacha chegirma hisoblaydi',
     loyaltyAvailablePrefix: 'Sizda mavjud',
@@ -168,6 +197,9 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     paymentMethods: {
       cash: 'Naqd pul',
       cashSub: 'Qabul qilinganda to‘lov',
+      cashRestrictedSub: 'Vaqtincha yopiq',
+      cashRestrictedBanner:
+        'Avvalgi naqd to‘lovli buyurtma bekor qilingani sababli naqd to‘lov cheklangan. Click yoki Payme orqali to‘lang.',
       click: 'Click',
       clickSub: 'Tezkor onlayn to‘lov',
       payme: 'Payme',
@@ -253,6 +285,21 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
         failed: "To'lov xatosi",
         cancelled: 'Bekor qilingan',
       },
+      pollWarning: 'Ulanish sekin — oxirgi saqlangan buyurtma holati ko‘rsatilmoqda.',
+      rateTitle: 'Buyurtmani baholang',
+      rateThanks: 'Bahoyingiz uchun rahmat!',
+      rateError: 'Bahoni saqlab bo‘lmadi, qayta urinib ko‘ring.',
+    },
+    ordersHistory: {
+      title: 'Buyurtmalarim',
+      subtitle: 'Veb-sayt va Telegram orqali berilgan buyurtmalar tarixi.',
+      loading: 'Buyurtmalar yuklanmoqda...',
+      authHint: 'Buyurtmalar tarixini ko‘rish uchun telefon raqamingizni Telegram orqali tasdiqlang.',
+      emptyTitle: 'Hali buyurtmalar yo‘q',
+      emptyBody: 'Birinchi mazali buyurtmangizni menyudan tanlang.',
+      emptyCta: 'Menyuni ochish',
+      viewOrderBtn: 'Holatni ko‘rish',
+      error: 'Buyurtmalar ro‘yxatini yuklab bo‘lmadi.',
     },
   },
   ru: {
@@ -288,6 +335,12 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     applyPromoBtn: 'Применить',
     clearPromoBtn: 'Сбросить',
     promoApplied: 'Промокод применён',
+    unappliedPromoWarning: 'Нажмите «Применить», чтобы активировать введённый промокод.',
+    minOrderErrorPrefix: 'Минимальная сумма заказа',
+    pendingOrderTitle: 'Есть незавершённый онлайн-заказ',
+    pendingOrderBody: 'Вы можете вернуться к оплате или отслеживанию предыдущего заказа.',
+    pendingOrderBtn: 'Перейти к заказу',
+    dismissBtn: 'Скрыть',
     loyaltyTitle: 'Списать бонусные баллы',
     loyaltySubtitle: 'Сервер автоматически применит скидку до 30% от суммы блюд',
     loyaltyAvailablePrefix: 'Доступно баллов',
@@ -296,6 +349,9 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     paymentMethods: {
       cash: 'Наличные',
       cashSub: 'Оплата при получении',
+      cashRestrictedSub: 'Временно отключено',
+      cashRestrictedBanner:
+        'Оплата наличными ограничена из-за отмены предыдущего наличного заказа. Пожалуйста, выберите Click или Payme.',
       click: 'Click',
       clickSub: 'Онлайн-оплата',
       payme: 'Payme',
@@ -379,6 +435,21 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
         failed: 'Ошибка оплаты',
         cancelled: 'Отменён',
       },
+      pollWarning: 'Проблемы со связью — показан последний сохранённый статус заказа.',
+      rateTitle: 'Оцените заказ',
+      rateThanks: 'Спасибо за вашу оценку!',
+      rateError: 'Не удалось сохранить оценку. Попробуйте снова.',
+    },
+    ordersHistory: {
+      title: 'Мои заказы',
+      subtitle: 'История ваших заказов через сайт и Telegram.',
+      loading: 'Загружаем заказы...',
+      authHint: 'Подтвердите номер телефона через Telegram, чтобы увидеть историю заказов.',
+      emptyTitle: 'Заказов пока нет',
+      emptyBody: 'Выберите блюда из меню и оформите первый заказ.',
+      emptyCta: 'Открыть меню',
+      viewOrderBtn: 'Подробнее',
+      error: 'Не удалось загрузить историю заказов.',
     },
   },
   en: {
@@ -414,6 +485,12 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     applyPromoBtn: 'Apply',
     clearPromoBtn: 'Clear',
     promoApplied: 'Promo code applied',
+    unappliedPromoWarning: 'Press Apply to activate the entered promo code.',
+    minOrderErrorPrefix: 'Minimum order total',
+    pendingOrderTitle: 'You have a pending online order',
+    pendingOrderBody: 'Return to your previous order to complete payment or track status.',
+    pendingOrderBtn: 'Open pending order',
+    dismissBtn: 'Dismiss',
     loyaltyTitle: 'Use loyalty points',
     loyaltySubtitle: 'Server applies up to 30% of subtotal automatically',
     loyaltyAvailablePrefix: 'Available balance',
@@ -422,6 +499,9 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
     paymentMethods: {
       cash: 'Cash',
       cashSub: 'Pay on delivery or pickup',
+      cashRestrictedSub: 'Temporarily disabled',
+      cashRestrictedBanner:
+        'Cash payment is restricted because a previous cash order was cancelled. Please pay via Click or Payme.',
       click: 'Click',
       clickSub: 'Fast online payment',
       payme: 'Payme',
@@ -505,6 +585,21 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
         failed: 'Failed',
         cancelled: 'Cancelled',
       },
+      pollWarning: 'Connection issue — showing last cached order status.',
+      rateTitle: 'Rate your order',
+      rateThanks: 'Thank you for rating!',
+      rateError: 'Could not save rating, please try again.',
+    },
+    ordersHistory: {
+      title: 'My Orders',
+      subtitle: 'Your recent web and Telegram orders.',
+      loading: 'Loading your orders...',
+      authHint: 'Verify your phone via Telegram to view your order history.',
+      emptyTitle: 'No orders yet',
+      emptyBody: 'Explore the menu and place your first order.',
+      emptyCta: 'Browse menu',
+      viewOrderBtn: 'Track order',
+      error: 'Could not load your orders.',
     },
   },
 };
