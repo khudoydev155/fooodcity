@@ -6,3 +6,10 @@ tests
 !.env.example
 *.tsbuildinfo
 .git
+*.log
+*.pem
+*.key
+*.dump
+*.bak
+.taste-skill
+.impeccable

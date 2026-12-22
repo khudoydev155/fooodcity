@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     ]
     PORT: int = 8000
     DB_THREAD_WORKERS: int = 64
+    SENTRY_DSN: str = ""
 
     # ── Click & Payme Payment Settings ─────────────────────────
     CLICK_SERVICE_ID: str = ""

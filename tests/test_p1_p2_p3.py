@@ -179,7 +179,7 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
                 "cash_payment_restricted": False,
             }
         )
-        headers = {"X-TG-Init-Data": build_tg_init_data(888001, first_name="Unverified")}
+        headers = {"X-TG-Init-Data": build_tg_init_data(888001, config.BOT_TOKEN, first_name="Unverified")}
 
         # Order 1 & Order 2 succeed, phone stored WITHOUT setting phone_verified_at
         for idx in (1, 2):
@@ -279,7 +279,7 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
 
             min_resp = await self.client.post(
                 "/api/orders",
-                headers={"X-TG-Init-Data": build_tg_init_data(777001), "Idempotency-Key": "geo-min-1"},
+                headers={"X-TG-Init-Data": build_tg_init_data(777001, config.BOT_TOKEN), "Idempotency-Key": "geo-min-1"},
                 json={
                     "items": [{"id": "item-1", "qty": 1}],
                     "fulfillment_mode": "delivery",
@@ -292,7 +292,7 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
             self.assertEqual(min_resp.status, 400)
 
     async def test_miniapp_rating_status_presence_and_delivered_gate(self):
-        headers = {"X-TG-Init-Data": build_tg_init_data(777001)}
+        headers = {"X-TG-Init-Data": build_tg_init_data(777001, config.BOT_TOKEN)}
         create_resp = await self.client.post(
             "/api/orders",
             headers={**headers, "Idempotency-Key": "rate-ord-1"},
@@ -340,7 +340,7 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
         self.assertEqual(missing_uuid.status, 404)
 
         # 2. Pickup order cannot have courier assigned -> 400
-        tg_headers = {"X-TG-Init-Data": build_tg_init_data(777001)}
+        tg_headers = {"X-TG-Init-Data": build_tg_init_data(777001, config.BOT_TOKEN)}
         o_pickup = await self.client.post(
             "/api/orders",
             headers={**tg_headers, "Idempotency-Key": "pickup-1"},
@@ -360,10 +360,12 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
         self.assertEqual(del_used.status, 409)
         put_off = await self.client.put("/api/admin/coupons/coup-1", headers=auth, json={"is_active": False})
         self.assertEqual(put_off.status, 200)
-        self.assertFalse((await put_off.json())["coupon"]["is_active"])
+        put_body = await put_off.json()
+        self.assertFalse(put_body.get("coupon", put_body)["is_active"])
         patch_on = await self.client.patch("/api/admin/coupons/coup-1", headers=auth, json={"is_active": True, "max_uses": 250})
         self.assertEqual(patch_on.status, 200)
-        patched_c = (await patch_on.json())["coupon"]
+        patch_body = await patch_on.json()
+        patched_c = patch_body.get("coupon", patch_body)
         self.assertTrue(patched_c["is_active"])
         self.assertEqual(patched_c["max_uses"], 250)
 
@@ -405,14 +407,18 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
         }
         self.fake_db.tables["menu_item_images"].append(dict(prev_row))
 
+        from types import SimpleNamespace
         processed = ProcessedImage(
             main_bytes=b"main-webp",
             thumb_bytes=b"thumb-webp",
+            mime="image/webp",
             dimensions=(800, 600),
             raw_hash="new_raw_hash",
             processed_hash="new_proc_hash",
-            original_size=9,
+            main_size=9,
+            thumb_size=10,
         )
+        valid_res = SimpleNamespace(mime="image/jpeg")
 
         # Case 1: upload fails on thumb -> new main deleted, old archive_file NOT called
         events: list[str] = []
@@ -436,14 +442,14 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
             return path
 
         with (
-            patch("bot.services.image_service.validate_image"),
+            patch("bot.services.image_service.validate_image", return_value=valid_res),
             patch("bot.services.image_service.process_image", return_value=processed),
             patch("bot.services.image_service.upload_file", side_effect=fail_on_thumb),
             patch("bot.services.image_service.delete_file", side_effect=mock_delete),
             patch("bot.services.image_service.archive_file", side_effect=mock_archive),
         ):
             with self.assertRaises(ImageServiceError):
-                await ImageService.process_and_upload("item-1", b"raw")
+                await ImageService.upload_product_image("BRG-001", b"raw")
 
         self.assertEqual(arch_calls, [])
         self.assertEqual(len(del_calls), 2)
@@ -459,13 +465,13 @@ class P1P2P3RemediationTests(AioHTTPTestCase):
             return f"https://cdn.example/storage/v1/object/public/menu-images/products/{product_code}/{version}_{kind}.webp"
 
         with (
-            patch("bot.services.image_service.validate_image"),
+            patch("bot.services.image_service.validate_image", return_value=valid_res),
             patch("bot.services.image_service.process_image", return_value=processed),
             patch("bot.services.image_service.upload_file", side_effect=ok_upload),
             patch("bot.services.image_service.delete_file", side_effect=mock_delete),
             patch("bot.services.image_service.archive_file", side_effect=mock_archive),
         ):
-            res = await ImageService.process_and_upload("item-1", b"raw2")
+            res = await ImageService.upload_product_image("BRG-001", b"raw2")
 
         self.assertIn("old_main.webp", " ".join(arch_calls))
         first_archive_idx = next(i for i, e in enumerate(events) if e.startswith("archive:"))

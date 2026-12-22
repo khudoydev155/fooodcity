@@ -61,6 +61,7 @@ class PaymeError:
     PENDING = -31051
     ALREADY_DONE = -31060
     AUTH_ERROR = -32504
+    SYSTEM_ERROR = -32400
     METHOD_NOT_FOUND = -32601
     INVALID_PARAMS = -32602
 
@@ -812,7 +813,7 @@ class PaymentService:
             return {"transactions": transactions_list}
         except Exception as e:
             logger.error("Payme GetStatement failed: %s", e)
-            return {"transactions": []}
+            raise PaymeException(PaymeError.SYSTEM_ERROR, "Database temporarily unavailable") from e
 
 
 class PaymeException(Exception):

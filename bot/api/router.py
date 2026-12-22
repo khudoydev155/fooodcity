@@ -1293,20 +1293,42 @@ async def create_coupon_api(request: web.Request):
         return web.json_response({"error": "Kupon kodi yoki turi noto'g'ri"}, status=400)
     try:
         discount_value = int(data.get("discount_value", 0))
+        min_order_amount = max(0, int(data.get("min_order_amount", 0) or 0))
+        max_uses = max(1, int(data.get("max_uses", 100) or 100))
     except (TypeError, ValueError):
-        return web.json_response({"error": "Chegirma qiymati noto'g'ri"}, status=400)
+        return web.json_response({"error": "Kupon son qiymatlari noto'g'ri"}, status=400)
     if discount_value <= 0 or (discount_type == "percent" and discount_value > 100):
         return web.json_response({"error": "Chegirma qiymati ruxsat etilgan oraliqda emas"}, status=400)
+
+    def _parse_iso_opt(raw_val: object) -> tuple[str | None, bool]:
+        if raw_val is None or raw_val == "":
+            return None, True
+        s = str(raw_val).strip()
+        try:
+            datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return s, True
+        except ValueError:
+            return None, False
+
+    valid_from, vf_ok = _parse_iso_opt(data.get("valid_from"))
+    valid_until, vu_ok = _parse_iso_opt(data.get("valid_until"))
+    if not vf_ok or not vu_ok:
+        return web.json_response({"error": "Sana formati noto'g'ri (ISO 8601)"}, status=400)
+    if valid_from and valid_until:
+        if datetime.fromisoformat(valid_until.replace("Z", "+00:00")) < datetime.fromisoformat(valid_from.replace("Z", "+00:00")):
+            return web.json_response({"error": "valid_until valid_from dan oldin bo'lmasligi kerak"}, status=400)
 
     clean_row = {
         "id": str(uuid.uuid4()),
         "code": code,
         "discount_type": discount_type,
         "discount_value": discount_value,
-        "min_order_amount": max(0, int(data.get("min_order_amount", 0) or 0)),
-        "max_uses": max(1, int(data.get("max_uses", 100) or 100)),
+        "min_order_amount": min_order_amount,
+        "max_uses": max_uses,
         "used_count": 0,
         "is_active": bool(data.get("is_active", True)),
+        "valid_from": valid_from,
+        "valid_until": valid_until,
     }
     coupon = await db.create_coupon(clean_row)
     if not coupon:
@@ -1340,13 +1362,30 @@ async def _update_coupon_api_impl(request: web.Request):
             val = int(data["discount_value"])
             if val <= 0:
                 return web.json_response({"error": "discount_value 0 dan katta bo'lishi kerak"}, status=400)
+            existing_rows = await db._query("SELECT discount_type FROM coupons WHERE id = %s LIMIT 1", (coupon_id,))
+            if not existing_rows:
+                return web.json_response({"error": "Kupon topilmadi"}, status=404)
+            eff_type = data.get("discount_type") or existing_rows[0].get("discount_type")
+            if eff_type == "percent" and val > 100:
+                return web.json_response({"error": "Foiz 100 dan oshmasligi kerak"}, status=400)
             updates["discount_value"] = val
         except (TypeError, ValueError):
             return web.json_response({"error": "discount_value noto'g'ri"}, status=400)
-    if "valid_from" in data:
-        updates["valid_from"] = data["valid_from"] or None
-    if "valid_until" in data:
-        updates["valid_until"] = data["valid_until"] or None
+    for dt_field in ("valid_from", "valid_until"):
+        if dt_field in data:
+            raw_dt = data[dt_field]
+            if raw_dt is None or raw_dt == "":
+                updates[dt_field] = None
+            else:
+                s = str(raw_dt).strip()
+                try:
+                    datetime.fromisoformat(s.replace("Z", "+00:00"))
+                except ValueError:
+                    return web.json_response({"error": f"{dt_field} sana formati noto'g'ri"}, status=400)
+                updates[dt_field] = s
+    if updates.get("valid_from") and updates.get("valid_until"):
+        if datetime.fromisoformat(updates["valid_until"].replace("Z", "+00:00")) < datetime.fromisoformat(updates["valid_from"].replace("Z", "+00:00")):
+            return web.json_response({"error": "valid_until valid_from dan oldin bo'lmasligi kerak"}, status=400)
 
     if not updates:
         return web.json_response({"error": "Yangilash uchun maydon kiritilmagan"}, status=400)

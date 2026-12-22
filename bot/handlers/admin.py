@@ -536,6 +536,10 @@ async def adm_delconf(call: CallbackQuery, **kwargs):
     if not await is_admin(call.from_user.id):
         await call.answer("Ruxsat yo'q", show_alert=True)
         return
+    role = await get_cached_role(call.from_user.id)
+    if role != "superadmin":
+        await call.answer("Faqat superadmin taomni o'chirishi mumkin", show_alert=True)
+        return
     short_id = call.data.replace("adm_delconf_", "")
     item = await db.get_menu_item_by_short_id(short_id)
     if item:

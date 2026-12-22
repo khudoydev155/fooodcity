@@ -48,6 +48,7 @@ import flatpickr from 'flatpickr';
 import type { Instance as FlatpickrInstance } from 'flatpickr/dist/types/instance';
 import { Uzbek } from 'flatpickr/dist/l10n/uz.js';
 import { API_BASE, apiGet, apiPost, apiPut, apiDelete, apiUploadMenuImage, getToken } from './api';
+import { safeMapsCoordUrl, sanitizeHttpUrl, safeTelHref } from '../shared/safeUrl';
 import type {
   AdminCtx, AdminOrder, AdminOrderStatus, AdminMenuItem, AdminCategory,
   AdminUser, AdminCoupon, AdminStats, AdminAnalytics, SaveRef, AdminCourier, PaymentSettings
@@ -657,18 +658,22 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
       }
       if (orders.length === 0) { showToast("Eksport qilish uchun ma'lumot yo'q!", 'error'); return; }
 
+      const csvSafe = (val: unknown): string => {
+        const s = String(val ?? '');
+        return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      };
       const excelData = orders.map(o => {
         const itemsStr = (o.items || []).map(i => `${i.name_uz} (x${i.qty})`).join(', ');
         return {
-          "Buyurtma ID": o.id,
+          "Buyurtma ID": csvSafe(o.id),
           "Sana": new Date(o.created_at).toLocaleString('uz-UZ'),
-          "Mijoz Ismi": o.customer_name || o.users?.full_name || o.users?.username || "Telegram Foydalanuvchisi",
-          "Telefon": o.customer_phone || o.users?.phone || "",
-          "Manzil": o.delivery_address || "",
-          "Tarkibi": itemsStr,
+          "Mijoz Ismi": csvSafe(o.customer_name || o.users?.full_name || o.users?.username || "Telegram Foydalanuvchisi"),
+          "Telefon": csvSafe(o.customer_phone || o.users?.phone || ""),
+          "Manzil": csvSafe(o.delivery_address || ""),
+          "Tarkibi": csvSafe(itemsStr),
           "Jami Summa": o.total ?? 0,
-          "To'lov holati": o.payment_status || "",
-          "Status": o.status
+          "To'lov holati": csvSafe(o.payment_status || ""),
+          "Status": csvSafe(o.status)
         };
       });
 
@@ -1117,7 +1122,7 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
           {orders.map(order => {
             const orderItems = order.items || [];
             const itemCount = orderItems.reduce((total, item) => total + Math.max(1, Number(item.qty) || 1), 0);
-            const customerName = order.users?.full_name || order.users?.username || "Noma'lum mijoz";
+            const customerName = order.customer_name || order.users?.full_name || order.users?.username || "Noma'lum mijoz";
             const statusInfo = ORDER_STATUS_MAP[order.status] || { label: order.status, color: '#A8B4C9' };
             const address = order.delivery_address?.trim();
             const isPickup = order.fulfillment_mode === 'pickup'
@@ -1125,11 +1130,13 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
             const coordinates = order.location;
             const latitude = coordinates?.lat ?? coordinates?.latitude;
             const longitude = coordinates?.lon ?? coordinates?.longitude;
-            const mapUrl = latitude !== undefined && longitude !== undefined
-              ? `https://maps.google.com/?q=${latitude},${longitude}`
-              : address && !isPickup
+            const mapUrl = (latitude !== undefined && longitude !== undefined ? safeMapsCoordUrl(latitude, longitude) : '')
+              || (address && !isPickup
                 ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`
-                : '';
+                : '');
+            const safeReceiptUrl = sanitizeHttpUrl(order.payment_receipt_url);
+            const phoneValue = order.customer_phone || order.users?.phone;
+            const telHref = safeTelHref(phoneValue);
             const sla = getOrderSla(order.created_at);
 
             return (
@@ -1166,10 +1173,10 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 </div>
 
                 <div className="admin-order-contact-row">
-                  {(order.customer_phone || order.users?.phone) ? (
-                    <a href={`tel:${order.customer_phone || order.users?.phone}`} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  {phoneValue && telHref ? (
+                    <a href={telHref} className="admin-order-call-btn" onClick={event => event.stopPropagation()} title="Qo'ng'iroq qilish" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       <Phone size={13} aria-hidden="true" />
-                      <span>{order.customer_phone || order.users?.phone}</span>
+                      <span>{phoneValue}</span>
                     </a>
                   ) : (
                     <span className="admin-order-muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><Phone size={13} aria-hidden="true" /> Telefon yo&apos;q</span>
@@ -1209,8 +1216,8 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
                 <div className="admin-order-card-bottom">
                   <div className="admin-order-payment">
                     <PaymentBadge order={order} />
-                    {order.payment_receipt_url && (
-                      <a href={order.payment_receipt_url} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>
+                    {safeReceiptUrl && (
+                      <a href={safeReceiptUrl} target="_blank" rel="noreferrer" onClick={event => event.stopPropagation()}>
                         Chek ↗
                       </a>
                     )}
@@ -2569,37 +2576,50 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
   const { showToast } = ctx;
   const [clickServiceId, setClickServiceId] = useState('');
   const [clickMerchantId, setClickMerchantId] = useState('');
+  const [clickMerchantUserId, setClickMerchantUserId] = useState('');
   const [clickSecretKey, setClickSecretKey] = useState('');
+  const [clickSecretMasked, setClickSecretMasked] = useState('');
   const [clickIsConfigured, setClickIsConfigured] = useState(false);
   const [paymeMerchantId, setPaymeMerchantId] = useState('');
   const [paymeSecretKey, setPaymeSecretKey] = useState('');
+  const [paymeSecretMasked, setPaymeSecretMasked] = useState('');
   const [paymeTestMode, setPaymeTestMode] = useState(true);
   const [paymeIsConfigured, setPaymeIsConfigured] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    apiGet<any>('/api/admin/click-payme-settings')
-      .then(cpRes => {
-        if (cpRes) {
-          setClickServiceId(cpRes.click_service_id || '');
-          setClickMerchantId(cpRes.click_merchant_id || '');
-          setClickIsConfigured(Boolean(cpRes.click_is_configured));
-          setPaymeMerchantId(cpRes.payme_merchant_id || '');
-          setPaymeTestMode(Boolean(cpRes.payme_test_mode));
-          setPaymeIsConfigured(Boolean(cpRes.payme_is_configured));
-        }
-      })
-      .catch(() => showToast("Sozlamalarni yuklab bo'lmadi", 'error'))
-      .finally(() => setLoaded(true));
+  const loadSettings = useCallback(async (): Promise<void> => {
+    try {
+      const cpRes = await apiGet<PaymentSettings>('/api/admin/click-payme-settings');
+      if (cpRes) {
+        setClickServiceId(cpRes.click_service_id || '');
+        setClickMerchantId(cpRes.click_merchant_id || '');
+        setClickMerchantUserId(cpRes.click_merchant_user_id || '');
+        setClickSecretMasked(cpRes.click_secret_key_masked || '');
+        setClickIsConfigured(Boolean(cpRes.click_is_configured));
+        setPaymeMerchantId(cpRes.payme_merchant_id || '');
+        setPaymeSecretMasked(cpRes.payme_secret_key_masked || '');
+        setPaymeTestMode(Boolean(cpRes.payme_test_mode));
+        setPaymeIsConfigured(Boolean(cpRes.payme_is_configured));
+      }
+    } catch {
+      showToast("Sozlamalarni yuklab bo'lmadi", 'error');
+    } finally {
+      setLoaded(true);
+    }
   }, [showToast]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
 
   async function saveClickPayme(): Promise<void> {
     setBusy(true);
     try {
-      const payload: any = {
+      const payload: Record<string, unknown> = {
         click_service_id: clickServiceId.trim(),
         click_merchant_id: clickMerchantId.trim(),
+        click_merchant_user_id: clickMerchantUserId.trim(),
         payme_merchant_id: paymeMerchantId.trim(),
         payme_test_mode: paymeTestMode,
       };
@@ -2611,6 +2631,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
         showToast('Click & Payme sozlamalari saqlandi', 'success');
         setClickSecretKey('');
         setPaymeSecretKey('');
+        await loadSettings();
       } else {
         showToast('Saqlanmadi', 'error');
       }
@@ -2660,8 +2681,13 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
                 value={clickMerchantId} disabled={!loaded} onChange={e => setClickMerchantId(e.target.value)} />
             </div>
             <div className="form-group">
-              <label className="form-label">Click Secret Key</label>
-              <input type="password" className="form-input" placeholder="Secret Key (o'zgartirish uchun)"
+              <label className="form-label">Click Merchant User ID</label>
+              <input type="text" className="form-input" placeholder="Merchant User ID"
+                value={clickMerchantUserId} disabled={!loaded} onChange={e => setClickMerchantUserId(e.target.value)} />
+            </div>
+            <div className="form-group">
+              <label className="form-label">Click Secret Key {clickSecretMasked ? `(${clickSecretMasked})` : ''}</label>
+              <input type="password" className="form-input" placeholder={clickSecretMasked ? "O'zgartirish uchun yangi kalit kiriting" : "Secret Key"}
                 value={clickSecretKey} disabled={!loaded} onChange={e => setClickSecretKey(e.target.value)} />
             </div>
           </div>
@@ -2689,8 +2715,8 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
                 value={paymeMerchantId} disabled={!loaded} onChange={e => setPaymeMerchantId(e.target.value)} />
             </div>
             <div className="form-group">
-              <label className="form-label">Payme Secret Key</label>
-              <input type="password" className="form-input" placeholder="Secret Key (o'zgartirish uchun)"
+              <label className="form-label">Payme Secret Key {paymeSecretMasked ? `(${paymeSecretMasked})` : ''}</label>
+              <input type="password" className="form-input" placeholder={paymeSecretMasked ? "O'zgartirish uchun yangi kalit kiriting" : "Secret Key"}
                 value={paymeSecretKey} disabled={!loaded} onChange={e => setPaymeSecretKey(e.target.value)} />
             </div>
             <div className="form-group" style={{ marginTop: '0.75rem' }}>

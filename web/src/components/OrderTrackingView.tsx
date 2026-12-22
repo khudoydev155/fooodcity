@@ -83,6 +83,7 @@ export function OrderTrackingView({
   const [tabHidden, setTabHidden] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [paying, setPaying] = useState(false);
   const [submittingRating, setSubmittingRating] = useState(false);
   const [ratingError, setRatingError] = useState<string | null>(null);
@@ -265,6 +266,7 @@ export function OrderTrackingView({
   const handleCancelOrder = async () => {
     if (!order) return;
     setCancelling(true);
+    setCancelError(null);
     try {
       const res = await fetch(`/api/session/orders/${encodeURIComponent(order.id)}/cancel`, {
         method: 'POST',
@@ -282,8 +284,10 @@ export function OrderTrackingView({
         await fetchOrder();
       } else {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setErrorMsg(data.error || ct.genericOrderError);
+        setCancelError(data.error || ct.genericOrderError);
       }
+    } catch {
+      setCancelError(ct.genericOrderError);
     } finally {
       setCancelling(false);
     }
@@ -483,7 +487,9 @@ export function OrderTrackingView({
               </Button>
             ) : null}
 
-            {order.status === 'new' && !confirmCancelOpen ? (
+            {order.status === 'new' &&
+            !(order.payment_status === 'paid' && (order.payment_method === 'click' || order.payment_method === 'payme')) &&
+            !confirmCancelOpen ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -524,6 +530,13 @@ export function OrderTrackingView({
             <Alert variant="warning">
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <p className="text-xs font-semibold">{ct.paymentMethods.cashRestrictedBanner}</p>
+            </Alert>
+          ) : null}
+
+          {cancelError ? (
+            <Alert variant="destructive">
+              <XCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="text-xs font-semibold">{cancelError}</p>
             </Alert>
           ) : null}
         </div>

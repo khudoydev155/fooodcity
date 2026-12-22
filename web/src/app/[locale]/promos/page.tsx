@@ -58,6 +58,7 @@ export default async function PromotionsPage({
             const image = resolveMediaUrl(promotion.image_url);
             const href = buildMenuRedirectHref(locale, promotion.link_url);
             const externalHref = sanitizeExternalHref(href);
+            const isTrueExternal = Boolean(externalHref && /^https?:\/\//i.test(externalHref));
             const content = (
               <>
                 {image ? (
@@ -84,7 +85,7 @@ export default async function PromotionsPage({
               </>
             );
             const className = `promo-item promo-item-${index % 2}`;
-            const card = externalHref ? (
+            const card = isTrueExternal && externalHref ? (
               <a href={externalHref} target="_blank" rel="noopener noreferrer" className={className}>
                 {content}
               </a>

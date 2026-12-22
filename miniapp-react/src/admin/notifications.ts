@@ -2,11 +2,19 @@
 // signal — App.tsx va courier.tsx orasida bir-birini import qilib
 // aylanma bog'liqlik (circular import) hosil bo'lmasligi uchun alohida
 // faylga chiqarilgan.
+let sharedAudioCtx: AudioContext | null = null;
+
 export function playBeep(): void {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+    }
+    const ctx = sharedAudioCtx;
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {});
+    }
     const oscillator = ctx.createOscillator();
     const gainNode = ctx.createGain();
     oscillator.connect(gainNode);

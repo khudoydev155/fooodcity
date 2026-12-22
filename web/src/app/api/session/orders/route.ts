@@ -24,7 +24,17 @@ export async function GET(req: Request) {
     },
   });
 
-  const res = NextResponse.json(upstream.data, { status: upstream.status, headers: noStoreHeaders() });
+  const responsePayload =
+    upstream.status >= 200 &&
+    upstream.status < 300 &&
+    upstream.data &&
+    typeof upstream.data === 'object' &&
+    !Array.isArray(upstream.data) &&
+    Array.isArray((upstream.data as { data?: unknown }).data)
+      ? (upstream.data as { data: unknown[] }).data
+      : upstream.data;
+
+  const res = NextResponse.json(responsePayload, { status: upstream.status, headers: noStoreHeaders() });
   if (upstream.status === 401) {
     clearSessionCookie(res, req);
   }
@@ -63,7 +73,17 @@ export async function POST(req: Request) {
     body: bodyText,
   });
 
-  const res = NextResponse.json(upstream.data, { status: upstream.status, headers: noStoreHeaders() });
+  const responsePayload =
+    upstream.status >= 200 &&
+    upstream.status < 300 &&
+    upstream.data &&
+    typeof upstream.data === 'object' &&
+    !Array.isArray(upstream.data) &&
+    Array.isArray((upstream.data as { data?: unknown }).data)
+      ? (upstream.data as { data: unknown[] }).data
+      : upstream.data;
+
+  const res = NextResponse.json(responsePayload, { status: upstream.status, headers: noStoreHeaders() });
   if (upstream.status === 401) {
     clearSessionCookie(res, req);
   }

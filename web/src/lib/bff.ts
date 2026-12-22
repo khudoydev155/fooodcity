@@ -47,9 +47,16 @@ export function clearSessionCookie(res: NextResponse, req: Request): void {
 }
 
 export function assertSameOrigin(req: Request): NextResponse | null {
-  const hostHeader = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').trim().toLowerCase();
   const allowedHosts = new Set<string>();
-  if (hostHeader) allowedHosts.add(hostHeader);
+  const rawHost = (req.headers.get('host') || '').split(',')[0]?.trim().toLowerCase();
+  if (rawHost) allowedHosts.add(rawHost);
+
+  const trustForwardedHost = process.env.TRUST_FORWARDED_HOST === 'true';
+  if (trustForwardedHost) {
+    const fwdHost = (req.headers.get('x-forwarded-host') || '').split(',')[0]?.trim().toLowerCase();
+    if (fwdHost) allowedHosts.add(fwdHost);
+  }
+
   try {
     allowedHosts.add(new URL(getSiteUrl()).host.toLowerCase());
   } catch {

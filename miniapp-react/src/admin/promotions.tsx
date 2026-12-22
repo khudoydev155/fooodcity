@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Image as ImageIcon, ImagePlus, Layers, Pencil, Plus, RefreshCw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { apiDelete, apiGet, apiPost, apiPut, apiUploadPromotionImage } from './api';
+import { safeCssUrl } from '../shared/safeUrl';
 import type { AdminCtx } from './types';
 import './promotions.css';
 
@@ -293,7 +294,7 @@ export function Promotions({ ctx }: { ctx: AdminCtx }) {
               }} />
           </label>
           {(previewUrl || draft.image_url) && (
-            <div className={`promo-image-preview ${draft.kind}`} style={{ backgroundImage: `url("${previewUrl || draft.image_url}")` }}>
+            <div className={`promo-image-preview ${draft.kind}`} style={{ backgroundImage: safeCssUrl(previewUrl || draft.image_url, Boolean(previewUrl)) }}>
               <span>{draft.kind === 'story' ? 'Story ko‘rinishi' : 'Banner ko‘rinishi'}</span>
             </div>
           )}

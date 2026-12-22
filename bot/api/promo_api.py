@@ -134,13 +134,26 @@ def _validated_promotion(data: object) -> dict | None:
         or not isinstance(data.get("is_active", True), bool)
     ):
         return None
+    clean_image_url = image_url.strip()
+    if not (
+        clean_image_url.startswith(("https://", "http://"))
+        or (clean_image_url.startswith("/") and not clean_image_url.startswith("//"))
+    ):
+        return None
+    try:
+        sort_order_raw = data.get("sort_order", 0)
+        if isinstance(sort_order_raw, bool):
+            return None
+        sort_order = int(sort_order_raw)
+    except (TypeError, ValueError):
+        return None
     row: dict = {
         "kind": kind,
-        "image_url": image_url.strip(),
-        "sort_order": int(data.get("sort_order", 0)),
+        "image_url": clean_image_url,
+        "sort_order": sort_order,
         "is_active": bool(data.get("is_active", True)),
     }
-    if row["sort_order"] < 0 or isinstance(data.get("sort_order", 0), bool):
+    if row["sort_order"] < 0:
         return None
     if data.get("link_url") is not None:
         link_url = str(data["link_url"]).strip()

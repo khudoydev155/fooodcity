@@ -1,4 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { safeCssUrl, sanitizeHttpUrl } from '../shared/safeUrl';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -679,8 +680,11 @@ export default function App() {
   // CART ACTIONS
   function addCart(id: string): void {
     const item = menuItems.find(x => x.id === id);
-    if (!item) return;
-    setCart(prev => ({ ...prev, [id]: { item, qty: 1 } }));
+    if (!item || item.is_available === false) return;
+    setCart(prev => ({
+      ...prev,
+      [id]: { item, qty: (prev[id]?.qty || 0) + 1 }
+    }));
     tg.HapticFeedback.impactOccurred('medium');
     setCartBump(true);
     setTimeout(() => setCartBump(false), 300);
@@ -875,15 +879,16 @@ export default function App() {
   }
 
   function openPaymentUrl(url?: string | null): void {
-    if (!url) return;
+    const safeUrl = sanitizeHttpUrl(url);
+    if (!safeUrl) return;
     try {
       if (tg?.openLink) {
-        tg.openLink(url);
+        tg.openLink(safeUrl);
       } else {
-        window.open(url, '_blank');
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       }
     } catch {
-      window.open(url, '_blank');
+      window.open(safeUrl, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -1062,7 +1067,9 @@ export default function App() {
           setTimeout(() => openPaymentUrl(pUrl), 500);
         }
       } else {
-        checkoutIdemKeyRef.current = null;
+        if (response.status >= 400 && response.status < 500) {
+          checkoutIdemKeyRef.current = null;
+        }
         throw new Error(result.error || "Buyurtma rad etildi");
       }
     } catch (e) {
@@ -1100,6 +1107,7 @@ export default function App() {
         payment_receipt_url?: string | null; total?: number;
       } = await res.json();
       if (!data || data.error || !data.status) return;
+      if (trackingIdRef.current && trackingIdRef.current !== cleanId) return;
       setTrackingStatus(data.status);
       if (data.fulfillment_mode === 'pickup' || data.fulfillment_mode === 'delivery') {
         setTrackingFulfillmentMode(data.fulfillment_mode);
@@ -1139,6 +1147,7 @@ export default function App() {
   function showOrderTracking(orderId: string, initialPaymentUrl: string | null = null): void {
     const cleanId = orderId.toString().replace('#', '');
     trackingPaymentUrlRef.current = initialPaymentUrl;
+    trackingIdRef.current = cleanId;
     setTrackingId(cleanId);
     setTrackingStatus(null);
     setTrackingFulfillmentMode('delivery');
@@ -1154,8 +1163,12 @@ export default function App() {
     window.scrollTo(0, 0);
     if (trackingInterval.current) clearInterval(trackingInterval.current);
     updateTracking(cleanId, initialPaymentUrl);
-    // Click va Payme uchun real-time 4 soniyalik polling
-    trackingInterval.current = setInterval(() => updateTracking(cleanId), 4000);
+    // Click va Payme uchun real-time 4 soniyalik polling (faqat sahifa ko'rinib turganda)
+    trackingInterval.current = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void updateTracking(cleanId);
+      }
+    }, 4000);
   }
 
   useEffect(() => () => { if (trackingInterval.current) clearInterval(trackingInterval.current); }, []);
@@ -1506,8 +1519,9 @@ export default function App() {
                 }
               }}
               onClick={() => {
-              if (visibleBanner.link_url) window.open(visibleBanner.link_url, '_blank', 'noopener,noreferrer');
-            }} style={{ backgroundImage: `url("${visibleBanner.image_url}")` }}
+                const safeLink = sanitizeHttpUrl(visibleBanner.link_url, true);
+                if (safeLink) window.open(safeLink, '_blank', 'noopener,noreferrer');
+              }} style={{ backgroundImage: safeCssUrl(visibleBanner.image_url) }}
               aria-label={localizedPromotion(visibleBanner, 'title')}>
               {(localizedPromotion(visibleBanner, 'title') || localizedPromotion(visibleBanner, 'subtitle')) && (
                 <span className="banner-caption">

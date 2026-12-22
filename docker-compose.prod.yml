@@ -14,8 +14,15 @@ services:
       LOCAL_POLLING: "false"
       LOCAL_API_ONLY: "false"
     restart: unless-stopped
-    # IMPORTANT: bot uses in-memory FSM storage & TTLCache rate limits/idempotency.
-    # Keep a single worker replica unless externalizing state to Redis.
+    # IMPORTANT: FSM state is persisted in Postgres/Redis, but rate limits, idempotency caches,
+    # checkout locks, and DB settings/auth caches are still in-memory. Keep 1 replica until externalized to Redis.
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     deploy:
       replicas: 1
     networks:
@@ -36,6 +43,13 @@ services:
     depends_on:
       bot:
         condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     restart: unless-stopped
     networks:
       - foodcity_net
@@ -50,8 +64,22 @@ services:
       # Mount Let's Encrypt certs when TLS is provisioned:
       # - /etc/letsencrypt:/etc/letsencrypt:ro
     depends_on:
-      - bot
-      - web
+      bot:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     restart: unless-stopped
     networks:
       - foodcity_net

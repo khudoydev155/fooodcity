@@ -606,9 +606,9 @@ export function CheckoutPageView({
       {subState.phase === 'cart_conflict' ||
       (syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0)) ? (
         <Alert variant="warning" className="fc-animate-scale-in">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-ink)]" aria-hidden="true" />
           <div className="space-y-1">
-            <p className="font-black text-[var(--accent-text)]">{ct.conflictTitle}</p>
+            <p className="font-black text-[var(--accent-ink)]">{ct.conflictTitle}</p>
             {subState.error ? <p className="font-semibold text-[var(--text)]">{subState.error}</p> : null}
           </div>
         </Alert>
@@ -826,7 +826,7 @@ export function CheckoutPageView({
                 </p>
               ) : promoInput.trim().length > 0 &&
                 promoInput.trim().toUpperCase() !== (appliedCoupon || '') ? (
-                <p className="text-xs font-semibold text-[var(--accent-text)]">
+                <p className="text-xs font-semibold text-[var(--accent-ink)]">
                   {ct.unappliedPromoWarning}
                 </p>
               ) : null}
@@ -840,7 +840,7 @@ export function CheckoutPageView({
                 </div>
                 <p className="text-xs text-[var(--text2)]">{ct.loyaltySubtitle}</p>
                 {authState.status === 'verified' ? (
-                  <p className="text-xs font-extrabold tabular-nums text-[var(--accent-text)]">
+                  <p className="text-xs font-extrabold tabular-nums text-[var(--accent-ink)]">
                     {ct.loyaltyAvailablePrefix}: {pointsAvailable}
                   </p>
                 ) : (
@@ -986,7 +986,7 @@ export function CheckoutPageView({
                   ) : null}
 
                   {quote.points_used_uzs > 0 ? (
-                    <div className="flex items-center justify-between text-[var(--accent-text)]">
+                    <div className="flex items-center justify-between text-[var(--accent-ink)]">
                       <span>{ct.loyaltyDiscountLabel}</span>
                       <span className="font-extrabold tabular-nums">
                         -{formatPrice(quote.points_used_uzs, locale)}

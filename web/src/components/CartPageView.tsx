@@ -141,7 +141,7 @@ export function CartPageView({
             role="status"
             className="fc-animate-scale-in space-y-2 rounded-2xl border border-[var(--accent)]/50 bg-[var(--accent)]/12 p-4 text-xs"
           >
-            <div className="flex items-center gap-2 font-black text-[var(--accent-text)]">
+            <div className="flex items-center gap-2 font-black text-[var(--accent-ink)]">
               <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{t.cart.syncNoticeTitle}</span>
             </div>
@@ -311,7 +311,7 @@ export function CartPageView({
 
             <div className="space-y-2.5 rounded-2xl bg-[var(--bg-soft)] p-3.5 text-xs leading-relaxed text-[var(--text2)]">
               <p>{t.cart.serverQuoteHint}</p>
-              <p className="inline-flex items-center gap-1.5 font-extrabold text-[var(--accent-text)]">
+              <p className="inline-flex items-center gap-1.5 font-extrabold text-[var(--accent-ink)]">
                 <Coins className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{t.cart.loyaltyHintPrefix}</span>
               </p>

@@ -93,7 +93,7 @@ async def _resolve_bot_username(request: web.Request) -> str:
     cached = request.app.get("bot_username")
     if cached:
         return str(cached).lstrip("@").strip()
-    bot = request.app.get("bot")
+    bot = get_app_bot(request.app)
     if bot:
         try:
             me = await bot.get_me()
