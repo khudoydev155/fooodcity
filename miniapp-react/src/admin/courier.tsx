@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Banknote, Bike, CheckCircle2, Clock, FileText, LogOut, MapPin, Phone, Truck, User } from 'lucide-react';
 import { apiGet, apiPost } from './api';
 import { safeMapsCoordUrl, safeTelHref } from '../shared/safeUrl';
+import { ClickLogo, PaymeLogo } from '../customer/PaymentIcons';
 import type { AdminOrder, ToastType } from './types';
 import { playBeep } from './notifications';
 
@@ -57,7 +58,7 @@ function OrderCard({ order, onStatusChange, busy }: {
         const pn = paymentNote(order);
         return (
           <div style={{ background: pn.color + '22', color: pn.color, padding: '8px 12px', borderRadius: 8, fontWeight: 700, marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
-            {pn.kind === 'paid' ? <CheckCircle2 size={16} aria-hidden="true" /> : pn.kind === 'cash' ? <Banknote size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />}
+            {order.payment_method === 'click' ? <ClickLogo size={24} /> : order.payment_method === 'payme' ? <PaymeLogo size={24} /> : pn.kind === 'paid' ? <CheckCircle2 size={16} aria-hidden="true" /> : pn.kind === 'cash' ? <Banknote size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />}
             <span>{pn.text}</span>
           </div>
         );
