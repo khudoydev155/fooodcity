@@ -55,7 +55,8 @@ export function MenuCatalogView({
         }
         if (!q) return true;
         const itemName = getLocalizedField(item, 'name', locale).toLowerCase();
-        return itemName.includes(q);
+        const itemDesc = getLocalizedField(item, 'description', locale).toLowerCase();
+        return itemName.includes(q) || itemDesc.includes(q);
       });
   }, [items, activeCategory, searchQuery, locale]);
 

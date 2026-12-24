@@ -53,8 +53,10 @@ export function TelegramVerifyStep({
   const [turnstileToken, setTurnstileToken] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(0);
 
+  const isWaitingForBot = authState.status === 'pending' || authState.status === 'bot_started';
+
   useEffect(() => {
-    if (authState.status !== 'pending' && authState.status !== 'bot_started') {
+    if (!isWaitingForBot) {
       return;
     }
     const deadline = Date.now() + Math.max(30, authState.expiresIn || 300) * 1000;
@@ -68,7 +70,7 @@ export function TelegramVerifyStep({
     updateClock();
     const timer = setInterval(updateClock, 1000);
     return () => clearInterval(timer);
-  }, [authState.status, authState.expiresIn, authState.nonce, dispatchAuth, t.auth.expiredError]);
+  }, [isWaitingForBot, authState.nonce, authState.expiresIn, dispatchAuth, t.auth.expiredError]);
 
   useEffect(() => {
     if (
@@ -100,11 +102,18 @@ export function TelegramVerifyStep({
         if (cancelled) return;
 
         if (res.status === 410 || body.status === 'expired') {
+          setTurnstileToken('');
           dispatchAuth({ type: 'EXPIRED', error: body.error || t.auth.expiredError });
           return;
         }
 
+        if (res.status === 429 || res.status >= 500) {
+          // Transient rate-limit/upstream blip — keep polling until deadline
+          return;
+        }
+
         if (!res.ok) {
+          setTurnstileToken('');
           dispatchAuth({ type: 'POLL_ERROR', error: body.error || t.auth.startError });
           return;
         }
@@ -203,10 +212,13 @@ export function TelegramVerifyStep({
       });
     } catch {
       dispatchAuth({ type: 'START_FAILED', error: t.auth.startError });
+    } finally {
+      setTurnstileToken('');
     }
   };
 
   const handleLogout = async () => {
+    setTurnstileToken('');
     try {
       await fetch('/api/session/me', {
         method: 'DELETE',

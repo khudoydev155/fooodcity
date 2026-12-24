@@ -149,7 +149,12 @@ class DatabaseManager:
                 conninfo=config.DATABASE_URL,
                 min_size=1,
                 max_size=workers,
-                kwargs={"row_factory": dict_row},
+                max_idle=300,
+                kwargs={
+                    "row_factory": dict_row,
+                    "connect_timeout": 10,
+                    "prepare_threshold": 0,
+                },
                 open=False,
             )
             self._pool.open(wait=False)
@@ -178,10 +183,37 @@ class DatabaseManager:
     def invalidate_settings_cache(self) -> None:
         self._settings_cache.clear()
 
-    async def _run_sync(self, func, *args, **kwargs):
+    @staticmethod
+    def _is_read_only_statement(statement) -> bool:
+        try:
+            text = statement.as_string(None) if hasattr(statement, "as_string") else str(statement)
+        except Exception:
+            return False
+        s = " ".join(text.strip().lower().split())
+        if not s.startswith("select "):
+            return False
+        mutating_tokens = (
+            "for update",
+            "insert ",
+            "update ",
+            "delete ",
+            "_atomic(",
+            "cancel_customer_order(",
+            "cancel_order_admin(",
+            "create_order",
+            "expire_stale_pending_orders(",
+            "settle_paid_order_benefits(",
+            "award_order_loyalty",
+            "soft_delete_menu_item(",
+            "generate_daily_order_id(",
+            "generate_product_code(",
+        )
+        return not any(tok in s for tok in mutating_tokens)
+
+    async def _run_sync(self, func, *args, retry_transient: bool = True, **kwargs):
         """Runs synchronous PostgreSQL calls in a dedicated thread pool with async backoff."""
         loop = asyncio.get_running_loop()
-        max_retries = 3
+        max_retries = 3 if retry_transient else 1
         for attempt in range(max_retries):
             try:
                 return await loop.run_in_executor(self._executor, lambda: func(*args, **kwargs))
@@ -199,7 +231,7 @@ class DatabaseManager:
                         "temporarily unavailable",
                     )
                 )
-                if is_transient and attempt < max_retries - 1:
+                if retry_transient and is_transient and attempt < max_retries - 1:
                     await asyncio.sleep(0.2 * (attempt + 1))
                     continue
                 raise
@@ -218,7 +250,8 @@ class DatabaseManager:
                 ]
 
     async def _query(self, statement, params: tuple | list = ()) -> list[dict]:
-        return await self._run_sync(self._query_sync, statement, params)
+        allow_retry = self._is_read_only_statement(statement)
+        return await self._run_sync(self._query_sync, statement, params, retry_transient=allow_retry)
 
     async def _insert_row(self, table: str, data: dict) -> dict | None:
         columns = list(data)
@@ -362,7 +395,21 @@ class DatabaseManager:
             try:
                 rows = await self._query(
                     """
-                    SELECT m.*, CASE WHEN c.id IS NULL THEN NULL ELSE to_jsonb(c) END AS categories
+                    SELECT m.id, m.category_id, m.name_uz, m.name_ru, m.name_en,
+                           m.description_uz, m.description_ru, m.description_en,
+                           m.price, m.image_url, m.image_thumb_url, m.image_blurhash,
+                           m.emoji, m.badge, m.is_available, m.sort_order,
+                           m.total_ordered, m.product_code,
+                           CASE WHEN c.id IS NULL THEN NULL ELSE jsonb_build_object(
+                               'id', c.id,
+                               'name_uz', c.name_uz,
+                               'name_ru', c.name_ru,
+                               'name_en', c.name_en,
+                               'emoji', c.emoji,
+                               'sort_order', c.sort_order,
+                               'is_active', c.is_active,
+                               'is_deleted', c.is_deleted
+                           ) END AS categories
                     FROM menu_items AS m
                     LEFT JOIN categories AS c ON c.id = m.category_id
                     WHERE m.is_available = TRUE AND m.is_deleted = FALSE
@@ -373,6 +420,8 @@ class DatabaseManager:
                 for item in rows:
                     cat = item.get("categories")
                     if cat and not cat.get("is_deleted") and cat.get("is_active"):
+                        cat.pop("is_deleted", None)
+                        cat.pop("is_active", None)
                         filtered.append(item)
                 self._menu_cache["public_menu"] = filtered
                 return filtered
@@ -798,7 +847,7 @@ class DatabaseManager:
             logger.error(f"get_admin_role({user_id}) failed: {e}")
             return None
 
-    async def get_user_orders(self, user_id: int, limit: int = 10) -> list:
+    async def get_user_orders(self, user_id: int, limit: int = 10, *, raise_on_error: bool = False) -> list:
         try:
             return await self._query(
                 "SELECT * FROM orders WHERE user_id = %s ORDER BY created_at DESC LIMIT %s",
@@ -806,6 +855,8 @@ class DatabaseManager:
             )
         except Exception as e:
             logger.error(f"get_user_orders({user_id}) failed: {e}")
+            if raise_on_error:
+                raise
             return []
 
     # ADMIN: ORDERS
@@ -849,10 +900,10 @@ class DatabaseManager:
             safe_search = _sanitize_search(search) if search else ""
             if safe_search:
                 conditions.append(
-                    "(o.id ILIKE %s OR u.full_name ILIKE %s OR u.username ILIKE %s OR u.phone ILIKE %s)"
+                    "(o.id ILIKE %s OR u.full_name ILIKE %s OR u.username ILIKE %s OR u.phone ILIKE %s OR o.customer_name ILIKE %s OR o.customer_phone ILIKE %s)"
                 )
                 pattern = f"%{safe_search}%"
-                params.extend([pattern] * 4)
+                params.extend([pattern] * 6)
             where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
             sql = f"""
                 SELECT o.*,
@@ -883,10 +934,10 @@ class DatabaseManager:
         safe_search = _sanitize_search(search) if search else ""
         if safe_search:
             conditions.append(
-                "(o.id ILIKE %s OR u.full_name ILIKE %s OR u.username ILIKE %s OR u.phone ILIKE %s)"
+                "(o.id ILIKE %s OR u.full_name ILIKE %s OR u.username ILIKE %s OR u.phone ILIKE %s OR o.customer_name ILIKE %s OR o.customer_phone ILIKE %s)"
             )
             pattern = f"%{safe_search}%"
-            params.extend([pattern] * 4)
+            params.extend([pattern] * 6)
         where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
         rows = await self._query(
             f"""
@@ -994,9 +1045,23 @@ class DatabaseManager:
                     "data": [bucket_totals.get((h.year, h.month, h.day, h.hour), 0) for h in buckets],
                 }
             else:
+                day_totals = {str(r["day_key"]): int(r.get("revenue") or 0) for r in rev_rows}
+                labels: list[str] = []
+                values: list[int] = []
+                cur_day = start_dt.date()
+                end_day = end_dt.date()
+                if (end_day - cur_day).days <= 93:
+                    while cur_day <= end_day:
+                        dk = cur_day.strftime("%Y-%m-%d")
+                        labels.append(dk)
+                        values.append(day_totals.get(dk, 0))
+                        cur_day += timedelta(days=1)
+                else:
+                    labels = [str(r["day_key"]) for r in rev_rows]
+                    values = [int(r.get("revenue") or 0) for r in rev_rows]
                 chart_revenue = {
-                    "labels": [str(r["day_key"]) for r in rev_rows],
-                    "data": [int(r.get("revenue") or 0) for r in rev_rows],
+                    "labels": labels,
+                    "data": values,
                 }
 
             chart_top_items = {
@@ -1149,13 +1214,15 @@ class DatabaseManager:
         return ok
 
     # ADMIN: MENU
-    async def get_all_menu(self):
+    async def get_all_menu(self, *, raise_on_error: bool = False):
         try:
             return await self._query(
                 "SELECT * FROM menu_items WHERE is_deleted = FALSE ORDER BY sort_order"
             )
         except Exception as e:
             logger.error(f"get_all_menu() failed: {e}")
+            if raise_on_error:
+                raise
             return []
 
     def _build_menu_item_row(self, data: dict, created_by: int = 0, item_id: str | None = None) -> dict:
@@ -1718,8 +1785,8 @@ class DatabaseManager:
             today_start = datetime.now(TASHKENT_TZ).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
             orders = await self._query(
                 """
-                SELECT id, total, delivery_fee, payment_method, payment_status, status, created_at
-                FROM orders WHERE courier_id = %s AND created_at >= %s
+                SELECT id, total, delivery_fee, payment_method, payment_status, status, created_at, updated_at
+                FROM orders WHERE courier_id = %s AND COALESCE(updated_at, created_at) >= %s
                 """,
                 (courier_id, today_start),
             )
@@ -1819,17 +1886,30 @@ class DatabaseManager:
             return False
 
     # ADMIN: USERS
-    async def get_all_users(self, search=None, limit: int = 50, offset: int = 0):
+    async def get_all_users(self, search=None, limit: int = 50, offset: int = 0, *, raise_on_error: bool = False):
         try:
             limit = max(1, min(int(limit), 500))
             offset = max(0, int(offset))
             params: list = []
             where_clause = ""
             if search:
-                safe_search = _sanitize_search(search)
+                raw_search = str(search).strip()
+                safe_search = _sanitize_search(raw_search)
+                digits_only = "".join(ch for ch in raw_search if ch.isdigit())
+                clauses: list[str] = []
                 if safe_search:
-                    where_clause = "WHERE full_name ILIKE %s OR username ILIKE %s OR phone ILIKE %s"
-                    params.extend([f"%{safe_search}%"] * 3)
+                    clauses.extend([
+                        "full_name ILIKE %s",
+                        "username ILIKE %s",
+                        "phone ILIKE %s",
+                        "id::TEXT ILIKE %s",
+                    ])
+                    params.extend([f"%{safe_search}%"] * 4)
+                if len(digits_only) >= 3:
+                    clauses.append("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') ILIKE %s")
+                    params.append(f"%{digits_only}%")
+                if clauses:
+                    where_clause = "WHERE " + " OR ".join(clauses)
             params.extend((limit, offset))
             return await self._query(
                 f"SELECT * FROM users {where_clause} ORDER BY created_at DESC LIMIT %s OFFSET %s",
@@ -1837,6 +1917,8 @@ class DatabaseManager:
             )
         except Exception as e:
             logger.error(f"get_all_users(search={search!r}) failed: {e}")
+            if raise_on_error:
+                raise
             return []
 
     async def get_all_active_user_ids(self) -> list[int]:
@@ -2036,12 +2118,24 @@ class DatabaseManager:
             logger.error(f"update_user_block({user_id}, {is_blocked}) failed: {e}")
             return False
 
+    async def update_user_block_detailed(self, user_id: int, is_blocked: bool) -> tuple[bool, str]:
+        try:
+            rows = await self._update_rows("users", {"is_blocked": bool(is_blocked)}, {"id": int(user_id)})
+            if not rows:
+                return False, "not_found"
+            return True, "ok"
+        except Exception as e:
+            logger.error(f"update_user_block_detailed({user_id}, {is_blocked}) failed: {e}")
+            return False, "error"
+
     # ADMIN: COUPONS
-    async def get_all_coupons(self):
+    async def get_all_coupons(self, *, raise_on_error: bool = False):
         try:
             return await self._query("SELECT * FROM coupons ORDER BY created_at DESC")
         except Exception as e:
             logger.error(f"get_all_coupons() failed: {e}")
+            if raise_on_error:
+                raise
             return []
 
     async def create_coupon(self, data: dict):

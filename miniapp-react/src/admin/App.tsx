@@ -262,7 +262,16 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
     }
 
     const rawSeen = sessionStorage.getItem('seen_new_order_ids');
-    const seenIds = new Set<string>(rawSeen ? JSON.parse(rawSeen) : []);
+    let parsedSeen: string[] = [];
+    if (rawSeen) {
+      try {
+        const candidate = JSON.parse(rawSeen);
+        if (Array.isArray(candidate)) parsedSeen = candidate.map(String);
+      } catch {
+        parsedSeen = [];
+      }
+    }
+    const seenIds = new Set<string>(parsedSeen);
     let isFirstCheck = rawSeen === null;
 
     function persistSeenIds(): void {
@@ -322,6 +331,15 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
       return {};
     }
   })();
+
+  useEffect(() => {
+    if (!modal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeModal();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modal, closeModal]);
 
   return (
     <>
@@ -420,7 +438,7 @@ function AppContent({ onAuth, showToast }: { onAuth: (token: string) => void; sh
 
       {modal && (
         <div className="modal-overlay" onClick={e => { if (e.target === e.currentTarget) closeModal(); }}>
-          <div className="modal">
+          <div className="modal" role="dialog" aria-modal="true" aria-label={modal.title}>
             <div className="modal-header">
               <h3>{modal.title}</h3>
               <button className="btn btn-outline" onClick={closeModal} style={{ padding: '0.35rem 0.5rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }} aria-label="Yopish">

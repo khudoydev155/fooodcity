@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Banknote, Bike, CheckCircle2, Clock, LogOut, MapPin, Phone, Truck, User } from 'lucide-react';
+import { Banknote, Bike, CheckCircle2, Clock, FileText, LogOut, MapPin, Phone, Truck, User } from 'lucide-react';
 import { apiGet, apiPost } from './api';
+import { safeMapsCoordUrl, safeTelHref } from '../shared/safeUrl';
 import { ClickLogo, PaymeLogo } from '../customer/PaymentIcons';
 import type { AdminOrder, ToastType } from './types';
 import { playBeep } from './notifications';
@@ -20,8 +21,11 @@ function paymentNote(order: AdminOrder): { text: string; color: string; kind: 'p
   const method = order.payment_method || 'cash';
   const paid = order.payment_status === 'paid';
   if (paid) return { text: "To'langan — pul olmang", color: '#10B981', kind: 'paid' };
+  if (order.payment_status === 'cancelled' || order.payment_status === 'rejected') {
+    return { text: "To'lov bekor qilingan / rad etilgan — admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
+  }
   if (method === 'cash') return { text: `Naqd oling: ${formatMoney(order.total)}`, color: '#F59E0B', kind: 'cash' };
-  return { text: "Karta to'lovi hali tasdiqlanmagan — pul olishdan oldin admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
+  return { text: "Onlayn to'lov hali tasdiqlanmagan — pul olishdan oldin admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
 }
 
 function OrderCard({ order, onStatusChange, busy }: {
@@ -31,6 +35,11 @@ function OrderCard({ order, onStatusChange, busy }: {
 }) {
   const customerName = order.customer_name || order.users?.full_name || order.users?.username || "Mijoz";
   const phone = order.customer_phone || order.users?.phone;
+  const telHref = safeTelHref(phone);
+  const lat = order.location?.lat ?? order.location?.latitude;
+  const lon = order.location?.lon ?? order.location?.longitude;
+  const mapUrl = (lat !== undefined && lon !== undefined ? safeMapsCoordUrl(lat, lon) : '')
+    || (order.delivery_address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}` : '');
 
   return (
     <div style={{
@@ -59,29 +68,41 @@ function OrderCard({ order, onStatusChange, busy }: {
         <User size={15} aria-hidden="true" />
         <span>{customerName}</span>
       </div>
-      {phone && (
+      {phone && telHref && (
         <div style={{ marginBottom: 4 }}>
-          <a href={`tel:${phone}`} style={{ color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <a href={telHref} style={{ color: 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <Phone size={15} aria-hidden="true" />
             <span>{phone}</span>
           </a>
         </div>
       )}
-      {order.delivery_address && (
+      {(order.delivery_address || mapUrl) && (
         <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
           <MapPin size={15} aria-hidden="true" />
-          <span>{order.delivery_address}</span>
+          {mapUrl ? (
+            <a href={mapUrl} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>
+              {order.delivery_address || "Xaritada ko'rish"} ↗
+            </a>
+          ) : (
+            <span>{order.delivery_address}</span>
+          )}
+        </div>
+      )}
+      {order.note && (
+        <div style={{ marginBottom: 10, display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: '0.86rem', color: '#FDE68A', background: 'rgba(245,158,11,0.12)', padding: '6px 10px', borderRadius: 8 }}>
+          <FileText size={14} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <span>{order.note}</span>
         </div>
       )}
 
       <div style={{ fontSize: '0.9rem', opacity: 0.85, marginBottom: 12 }}>
         {(order.items || []).map((it, i) => (
-          <div key={i}>{it.name || it.name_uz} × {it.qty}</div>
+          <div key={i}>{it.name || it.name_uz || it.name_ru || it.name_en || 'Taom'} × {it.qty ?? 1}</div>
         ))}
       </div>
 
       <div style={{ display: 'flex', gap: 8 }}>
-        {order.status !== 'delivering' && (
+        {(order.status === 'confirmed' || order.status === 'cooking') && (
           <button
             disabled={busy}
             onClick={() => onStatusChange(order.id, 'delivering')}
@@ -120,10 +141,13 @@ export default function CourierApp({ showToast, onLogout }: {
   // ko'rilgan) buyurtmalardan ajratish uchun — admin panelidagidek,
   // faqat ID emas, KO'RILGAN barcha ID'lar to'plami saqlanadi.
   const seenIdsRef = useRef<Set<string> | null>(null);
+  const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     try {
       const data = await apiGet<AdminOrder[]>('/api/courier/orders');
+      if (requestId !== requestIdRef.current) return;
       const list = Array.isArray(data) ? data : [];
 
       if (seenIdsRef.current === null) {
@@ -146,6 +170,7 @@ export default function CourierApp({ showToast, onLogout }: {
       setOrders(list);
       setLoadError(false);
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       console.error('Courier orders refresh failed:', error);
       setLoadError(true);
     }
@@ -155,7 +180,9 @@ export default function CourierApp({ showToast, onLogout }: {
     load();
     // Kuryer telefonida ilova doim ochiq turmaydi — shuning uchun yangi
     // biriktirilgan buyurtmalarni ko'rish uchun vaqti-vaqti bilan yangilanadi.
-    pollRef.current = setInterval(load, 10000);
+    pollRef.current = setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 10000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [load]);
 
@@ -165,8 +192,8 @@ export default function CourierApp({ showToast, onLogout }: {
       await apiPost(`/api/courier/orders/${id}/status`, { status });
       showToast(status === 'delivered' ? 'Yetkazildi deb belgilandi' : "Yo'lga chiqdingiz", 'success');
       await load();
-    } catch {
-      showToast("Holatni yangilab bo'lmadi", 'error');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Holatni yangilab bo'lmadi", 'error');
     } finally {
       setBusyId(null);
     }

@@ -12,7 +12,6 @@ export function ClickLogo({ size = 36, className = '' }: { size?: number; classN
       height={size}
       className={className}
       style={{ maxWidth: '100%', objectFit: 'contain', background: '#fff', borderRadius: 4, padding: '2px 4px', boxSizing: 'content-box' }}
-    >
     />
   );
 }
@@ -29,7 +28,6 @@ export function PaymeLogo({ size = 36, className = '' }: { size?: number; classN
       height={size}
       className={className}
       style={{ maxWidth: '100%', objectFit: 'contain', background: '#fff', borderRadius: 4, padding: '2px 4px', boxSizing: 'content-box' }}
-    >
     />
   );
 }

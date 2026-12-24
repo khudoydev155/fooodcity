@@ -22,16 +22,24 @@ export async function GET(req: Request) {
     },
   );
 
+  if (Array.isArray(upstream.data)) {
+    return NextResponse.json(
+      { error: 'Unexpected auth response' },
+      { status: 502, headers: noStoreHeaders() },
+    );
+  }
+
+  const payload = upstream.data;
   if (
     upstream.ok &&
-    upstream.data.status === 'verified' &&
-    typeof upstream.data.token === 'string' &&
-    upstream.data.token.length > 0
+    payload.status === 'verified' &&
+    typeof payload.token === 'string' &&
+    payload.token.length > 0
   ) {
-    const jwtToken = upstream.data.token;
+    const jwtToken = payload.token;
     const responseBody = {
       status: 'verified',
-      user: upstream.data.user ?? null,
+      user: payload.user ?? null,
     };
     const res = NextResponse.json(responseBody, { status: 200, headers: noStoreHeaders() });
     attachSessionCookie(res, req, jwtToken);
@@ -39,7 +47,7 @@ export async function GET(req: Request) {
   }
 
   // Never forward raw token field even accidentally
-  const sanitized = { ...upstream.data };
+  const sanitized = { ...payload };
   delete sanitized.token;
   return NextResponse.json(sanitized, { status: upstream.status, headers: noStoreHeaders() });
 }

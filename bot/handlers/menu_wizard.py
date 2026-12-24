@@ -158,14 +158,16 @@ async def handle_photo_upload(message: Message, state: FSMContext, **kwargs):
     if not await is_admin(message.from_user.id):
         await state.clear()
         return
-    photo_bytes = None
+    photo_b64 = None
 
     if message.photo:
         try:
+            import base64
             photo = message.photo[-1]
             file_info = await message.bot.get_file(photo.file_id)
             file_content = await message.bot.download_file(file_info.file_path)
             photo_bytes = file_content.read() if hasattr(file_content, "read") else bytes(file_content)
+            photo_b64 = base64.b64encode(photo_bytes).decode("ascii")
             await message.answer("✅ Rasm qabul qilindi (saqlashda ishlanadi)")
         except Exception as e:
             logger.error(f"Photo download error: {e}")
@@ -176,10 +178,10 @@ async def handle_photo_upload(message: Message, state: FSMContext, **kwargs):
         await message.answer("📸 Rasm yuboring yoki /skip yozing:")
         return
 
-    await state.update_data(photo_bytes=photo_bytes)
+    await state.update_data(photo_b64=photo_b64)
 
     data = await state.get_data()
-    img_status = "✅ Tayyor" if photo_bytes else "❌ Yo'q"
+    img_status = "✅ Tayyor" if photo_b64 else "❌ Yo'q"
     badge = escape(str(data.get("badge") or "Yo'q"))
     price = data.get("price", 0)
 
@@ -211,7 +213,15 @@ async def process_confirm(callback: CallbackQuery, state: FSMContext):
 
     if callback.data == "adm_menu_save":
         data = await state.get_data()
+        photo_b64 = data.pop("photo_b64", None)
         photo_bytes = data.pop("photo_bytes", None)
+        if not photo_bytes and isinstance(photo_b64, str) and photo_b64:
+            import base64
+            try:
+                photo_bytes = base64.b64decode(photo_b64)
+            except Exception as e:
+                logger.error(f"menu_wizard base64 decode error: {e}")
+                photo_bytes = None
 
         item = await db.create_menu_item(data, callback.from_user.id)
         if not item:

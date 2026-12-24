@@ -61,6 +61,7 @@ class PaymeError:
     PENDING = -31051
     ALREADY_DONE = -31060
     AUTH_ERROR = -32504
+    SYSTEM_ERROR = -32400
     METHOD_NOT_FOUND = -32601
     INVALID_PARAMS = -32602
 
@@ -339,7 +340,7 @@ class PaymentService:
                 "error_note": "Invalid service_id",
             }, None
 
-        if str(data.get("action", "1")) != "1":
+        if str(data.get("action", "")) != "1":
             return {
                 "click_trans_id": click_trans_id,
                 "merchant_trans_id": merchant_trans_id,
@@ -602,7 +603,13 @@ class PaymentService:
         if active_other:
             if active_other.get("status") == "paid":
                 raise PaymeException(PaymeError.ALREADY_DONE, "Buyurtma allaqachon to'langan")
-            raise PaymeException(PaymeError.PENDING, "Buyurtma uchun faol tranzaksiya kutilmoqda")
+            is_stale_payme = (
+                active_other.get("provider") == "payme"
+                and active_other.get("status") == "created"
+                and (int(time.time() * 1000) - _row_ms(active_other, "create_time_ms", "created_at")) > 43200000
+            )
+            if not is_stale_payme:
+                raise PaymeException(PaymeError.PENDING, "Buyurtma uchun faol tranzaksiya kutilmoqda")
 
         order_total_tiyin = int(float(order.get("total", 0))) * 100
         if order_total_tiyin <= 0 or amount_tiyin != order_total_tiyin:
@@ -812,7 +819,7 @@ class PaymentService:
             return {"transactions": transactions_list}
         except Exception as e:
             logger.error("Payme GetStatement failed: %s", e)
-            return {"transactions": []}
+            raise PaymeException(PaymeError.SYSTEM_ERROR, "Database temporarily unavailable") from e
 
 
 class PaymeException(Exception):

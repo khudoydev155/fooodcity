@@ -65,7 +65,12 @@ def validate_delivery_location_and_min_order(
         return {}, parse_err
 
     clean_loc = {"lat": lat, "lon": lon} if (lat is not None and lon is not None) else {}
-    delivery_branches = [b for b in (branches or []) if b.get("delivery_available", True) is not False]
+    delivery_branches = [
+        b for b in (branches or [])
+        if b.get("is_active", True) is not False
+        and b.get("delivery_available", True) is not False
+        and b.get("delivery_enabled", True) is not False
+    ]
     if not delivery_branches:
         return clean_loc, None
 

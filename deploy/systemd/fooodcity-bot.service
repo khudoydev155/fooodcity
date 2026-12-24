@@ -1,7 +1,9 @@
 [Unit]
-Description=Food City Telegram Bot & aiohttp Backend API
+Description=GUSTO Telegram Bot & aiohttp Backend API
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -9,10 +11,14 @@ User=www-data
 Group=www-data
 WorkingDirectory=/opt/fooodcity
 EnvironmentFile=/opt/fooodcity/.env
-# Single worker process required for in-memory FSM storage & TTLCache state
+# Single worker process required while rate limits, idempotency caches, and checkout locks are in-memory
 ExecStart=/opt/fooodcity/.venv/bin/python -m bot.bot
-Restart=always
+Restart=on-failure
 RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
 StandardOutput=journal
 StandardError=journal
 

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { Crosshair, Loader2, MapPin } from 'lucide-react';
-import { checkDeliveryZone, DEFAULT_MAP_CENTER, reverseGeocodeNominatim, type LatLng } from '@/lib/geo';
+import { checkDeliveryZone, DEFAULT_MAP_CENTER, reverseGeocodeNominatim, type DeliveryBranchGeoInput, type LatLng } from '@/lib/geo';
 import { getCheckoutMessages } from '@/lib/checkoutI18n';
 import type { Locale } from '@/lib/i18n';
 
@@ -13,11 +13,15 @@ const PIN_SVG = `<svg width="32" height="40" viewBox="0 0 32 40" fill="none" xml
 export function AddressMapPicker({
   locale,
   value,
+  branches,
+  maxRadiusKm,
   onChange,
   onAddressResolved,
 }: {
   locale: Locale;
   value: LatLng | null;
+  branches?: DeliveryBranchGeoInput[];
+  maxRadiusKm?: number;
   onChange: (coords: LatLng) => void;
   onAddressResolved: (address: string) => void;
 }) {
@@ -72,7 +76,7 @@ export function AddressMapPicker({
 
   const applyCoordinate = useCallback(
     (coords: LatLng, panMap = false) => {
-      const zone = checkDeliveryZone(coords);
+      const zone = checkDeliveryZone(coords, branches, maxRadiusKm);
       if (!zone.allowed) {
         setZoneError(zone.reason || t.zoneBlockedError);
       } else {
@@ -90,7 +94,7 @@ export function AddressMapPicker({
       onChangeRef.current(coords);
       scheduleReverseGeocode(coords);
     },
-    [scheduleReverseGeocode, t.zoneBlockedError],
+    [branches, maxRadiusKm, scheduleReverseGeocode, t.zoneBlockedError],
   );
 
   useEffect(() => {

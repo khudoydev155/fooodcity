@@ -128,6 +128,7 @@ export interface CheckoutMessages {
     paymentStates: {
       pending: string;
       paid: string;
+      rejected: string;
       failed: string;
       cancelled: string;
     };
@@ -282,6 +283,7 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
       paymentStates: {
         pending: 'Kutilmoqda',
         paid: "To'langan",
+        rejected: 'Rad etilgan',
         failed: "To'lov xatosi",
         cancelled: 'Bekor qilingan',
       },
@@ -432,6 +434,7 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
       paymentStates: {
         pending: 'Ожидает оплаты',
         paid: 'Оплачен',
+        rejected: 'Отклонён',
         failed: 'Ошибка оплаты',
         cancelled: 'Отменён',
       },
@@ -582,6 +585,7 @@ export const CHECKOUT_DICTIONARY: Record<Locale, CheckoutMessages> = {
       paymentStates: {
         pending: 'Pending',
         paid: 'Paid',
+        rejected: 'Rejected',
         failed: 'Failed',
         cancelled: 'Cancelled',
       },

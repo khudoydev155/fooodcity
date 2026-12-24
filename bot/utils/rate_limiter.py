@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 _EXEMPT_PREFIXES = (
     "/health",
+    "/live",
+    "/ready",
     "/webhook/",
     "/api/payments/click/",
     "/api/payments/payme",

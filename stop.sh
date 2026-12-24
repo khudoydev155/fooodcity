@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-LOG_DIR="/tmp/foodcity_logs"
-echo "FoodCity jarayonlari to'xtatilmoqda..."
+set -euo pipefail
 
-pkill -f "nokey@localhost.run" 2>/dev/null || true
-pkill -f "cloudflared tunnel" 2>/dev/null || true
-pkill -f "vite --host 0.0.0.0 --port 5173" 2>/dev/null || true
-pkill -f "python -m bot.bot" 2>/dev/null || true
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOG_DIR="${PROJECT_DIR}/.logs"
 
-echo "Barcha FoodCity xizmatlari to'xtatildi."
+echo "GUSTO jarayonlari to'xtatilmoqda..."
+for pf in "$LOG_DIR/cloudflared.pid" "$LOG_DIR/bot.pid"; do
+  if [ -f "$pf" ]; then
+    pid="$(cat "$pf" 2>/dev/null || true)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      kill "$pid" 2>/dev/null || true
+    fi
+    rm -f "$pf"
+  fi
+done
+
+echo "GUSTO xizmatlari to'xtatildi."

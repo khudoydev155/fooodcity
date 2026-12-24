@@ -18,7 +18,7 @@ export async function GET(req: Request) {
     headers: { Authorization: `Bearer ${token}` },
   });
 
-  if (upstream.status === 401 || upstream.status === 403) {
+  if (upstream.status === 401) {
     const res = NextResponse.json(
       { authenticated: false, user: null },
       { status: 200, headers: noStoreHeaders() },
@@ -27,9 +27,20 @@ export async function GET(req: Request) {
     return res;
   }
 
+  if (upstream.status === 403) {
+    const errMsg = !Array.isArray(upstream.data) ? upstream.data.error : 'Forbidden';
+    const res = NextResponse.json(
+      { authenticated: false, user: null, blocked: true, error: errMsg || 'Account blocked' },
+      { status: 403, headers: noStoreHeaders() },
+    );
+    clearSessionCookie(res, req);
+    return res;
+  }
+
   if (!upstream.ok) {
+    const errMsg = !Array.isArray(upstream.data) ? upstream.data.error : 'Profile unavailable';
     return NextResponse.json(
-      { authenticated: false, user: null, error: upstream.data.error || 'Profile unavailable' },
+      { authenticated: false, user: null, error: errMsg || 'Profile unavailable' },
       { status: upstream.status, headers: noStoreHeaders() },
     );
   }

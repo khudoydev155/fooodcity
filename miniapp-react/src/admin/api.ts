@@ -1,4 +1,4 @@
-export const API_BASE: string = '';
+export const API_BASE: string = (import.meta.env.VITE_API_BASE || '').trim().replace(/\/+$/, '');
 
 export function getToken(): string | null {
   return sessionStorage.getItem('admin_token');

@@ -88,19 +88,30 @@ class PostgresFSMStorage(BaseStorage):
         return None
 
 
+_ACTIVE_FSM_MODE = "memory"
+
+
+def get_active_fsm_mode() -> str:
+    return _ACTIVE_FSM_MODE
+
+
 def build_fsm_storage() -> BaseStorage:
+    global _ACTIVE_FSM_MODE
     redis_url = (getattr(config, "REDIS_URL", "") or "").strip()
     if redis_url:
         try:
             from aiogram.fsm.storage.redis import RedisStorage
+            _ACTIVE_FSM_MODE = "redis"
             logger.info("FSM storage: using RedisStorage")
             return RedisStorage.from_url(redis_url)
         except Exception as exc:
             logger.warning("RedisStorage unavailable (%s); falling back to PostgreSQL FSM storage", exc)
 
     if db.is_configured:
+        _ACTIVE_FSM_MODE = "postgres"
         logger.info("FSM storage: using PostgresFSMStorage")
         return PostgresFSMStorage()
 
+    _ACTIVE_FSM_MODE = "memory"
     logger.warning("FSM storage: DB unconfigured, falling back to MemoryStorage")
     return MemoryStorage()

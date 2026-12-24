@@ -58,8 +58,8 @@ export function OrdersHistoryView({
         setErrorMsg(ct.ordersHistory.error);
         return;
       }
-      const data = (await res.json()) as WebOrderSummary[];
-      setOrders(Array.isArray(data) ? data : []);
+      const data = (await res.json()) as unknown;
+      setOrders(Array.isArray(data) ? (data as WebOrderSummary[]) : []);
     } catch {
       setErrorMsg(ct.ordersHistory.error);
     } finally {

@@ -27,6 +27,7 @@ sentry_dsn = getattr(config, "SENTRY_DSN", None) or os.getenv("SENTRY_DSN")
 if sentry_dsn:
     sentry_sdk.init(
         dsn=sentry_dsn,
+        environment="local" if (config.LOCAL_API_ONLY or config.LOCAL_POLLING) else "production",
         traces_sample_rate=0.2,
         send_default_pii=False,
     )
@@ -117,7 +118,10 @@ async def _sla_watchdog_loop(bot: Bot) -> None:
 
 async def on_startup(bot: Bot) -> None:
     global _reaper_task, _sla_task
-    await setup_chat_menu_button(bot)
+    if not config.LOCAL_API_ONLY:
+        await setup_chat_menu_button(bot)
+    else:
+        logger.info("LOCAL_API_ONLY mode: skipped updating Telegram Chat Menu Button.")
     if db.is_configured and _reaper_task is None:
         _reaper_task = asyncio.create_task(_pending_order_reaper_loop())
     if db.is_configured and _sla_task is None:
@@ -163,18 +167,31 @@ async def on_shutdown(bot: Bot):
 
 
 async def _check_readiness() -> tuple[dict, int]:
+    from bot.fsm_storage import get_active_fsm_mode
+    fsm_mode = get_active_fsm_mode()
     checks: dict[str, object] = {
         "database": False,
         "storage_configured": db.storage_client is not None,
-        "fsm_mode": "redis" if (config.REDIS_URL or "").strip() else ("postgres" if db.is_configured else "memory"),
+        "fsm_mode": fsm_mode,
+        "fsm_table_ready": fsm_mode != "postgres",
     }
     if not db.is_configured:
         return {"status": "error", "detail": "database not configured", "checks": checks}, 503
     try:
-        await asyncio.wait_for(db._query("SELECT 1 AS ok"), timeout=5)
-        checks["database"] = True
+        if fsm_mode == "postgres":
+            rows = await asyncio.wait_for(
+                db._query("SELECT 1 AS ok, to_regclass('public.aiogram_fsm_states') AS tbl"),
+                timeout=8,
+            )
+            checks["database"] = True
+            checks["fsm_table_ready"] = bool(rows and rows[0].get("tbl"))
+            if not checks["fsm_table_ready"]:
+                return {"status": "error", "detail": "aiogram_fsm_states table missing", "checks": checks}, 503
+        else:
+            await asyncio.wait_for(db._query("SELECT 1 AS ok"), timeout=8)
+            checks["database"] = True
     except Exception as e:
-        logger.error(f"health check: database unreachable: {e}")
+        logger.error("health check: database unreachable: %s (%s)", type(e).__name__, e)
         return {"status": "error", "detail": "database unreachable", "checks": checks}, 503
     return {"status": "ok", "checks": checks}, 200
 

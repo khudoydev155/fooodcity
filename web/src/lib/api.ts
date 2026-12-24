@@ -213,9 +213,12 @@ export interface WebOrderStatusData {
   subtotal: number;
   delivery_fee: number;
   discount: number;
+  coupon_code?: string | null;
+  loyalty_points_used?: number;
+  loyalty_points_used_uzs?: number;
   total: number;
   payment_method: 'cash' | 'click' | 'payme';
-  payment_status: 'pending' | 'paid' | 'failed' | 'cancelled';
+  payment_status: 'pending' | 'paid' | 'rejected' | 'failed' | 'cancelled';
   rating: number | null;
   order_source: 'telegram' | 'web';
   created_at: string;
@@ -274,11 +277,12 @@ export function resolveMediaUrl(rawUrl?: string | null): string | null {
   }
 
   if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) return null;
     const clientBase = getClientApiBase();
     return clientBase ? `${clientBase}${trimmed}` : trimmed;
   }
 
-  return trimmed;
+  return null;
 }
 
 export function getMenuImage(
@@ -311,7 +315,7 @@ export function sanitizeExternalHref(href?: string | null): string | null {
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'tg:') {
       return parsed.toString();
     }
     return null;
@@ -383,13 +387,6 @@ export async function fetchPublicConfig(): Promise<PublicConfig> {
     typeof data.contacts.telegram_bot_url !== 'string' ||
     typeof data.contacts.opening_hours !== 'string' ||
     !Array.isArray(data.branches) ||
-    !data.branches.every(
-      (branch) =>
-        isRecord(branch) &&
-        typeof branch.id === 'string' &&
-        typeof branch.name_uz === 'string' &&
-        typeof branch.address_uz === 'string',
-    ) ||
     typeof data.is_active !== 'boolean' ||
     typeof data.disabled_message !== 'string' ||
     !isRecord(data.payment_methods) ||
@@ -403,7 +400,13 @@ export async function fetchPublicConfig(): Promise<PublicConfig> {
   ) {
     throw invalidResponse(path, 'required public configuration fields are missing or invalid');
   }
-  return { ...(data as Omit<PublicConfig, 'available'>), available: true };
+  const safeBranches = data.branches.filter(
+    (branch) =>
+      isRecord(branch) &&
+      typeof branch.id === 'string' &&
+      typeof branch.name_uz === 'string',
+  );
+  return { ...(data as Omit<PublicConfig, 'available'>), branches: safeBranches as unknown as BranchInfo[], available: true };
 }
 
 export async function fetchMenuCatalog(): Promise<{

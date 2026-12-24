@@ -24,6 +24,10 @@ export interface MenuItem {
   description_en?: string;
   price: number;
   image_url?: string | null;
+  image_thumb_url?: string | null;
+  sort_order?: number;
+  total_ordered?: number;
+  product_code?: string | null;
   emoji?: string | null;
   badge?: string | null;
   is_available: boolean;
@@ -57,6 +61,8 @@ export interface AppliedCoupon {
   code: string;
   discount_type: 'percent' | 'fixed';
   discount_value: number;
+  min_order_amount?: number;
+  valid_until?: string | null;
   /** API validatsiyasi qaytargan tayyor chegirma summasi */
   discount?: number;
 }
@@ -81,6 +87,10 @@ export interface UserOrder {
   total: number;
   items: OrderItem[];
   payment_method?: 'cash' | 'click' | 'payme';
+  payment_status?: 'pending' | 'paid' | 'rejected' | 'cancelled';
+  rating?: number | null;
+  delivery_address?: string | null;
+  note?: string | null;
 }
 
 export interface Profile {

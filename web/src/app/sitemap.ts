@@ -4,7 +4,7 @@ import { SUPPORTED_LOCALES } from '@/lib/i18n';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const siteUrl = getSiteUrl();
-  const routes = ['', '/menu'];
+  const routes = ['', '/menu', '/promos', '/branches', '/about', '/contacts'];
   const entries: MetadataRoute.Sitemap = [];
 
   for (const route of routes) {

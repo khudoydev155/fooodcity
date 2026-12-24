@@ -47,9 +47,16 @@ export function clearSessionCookie(res: NextResponse, req: Request): void {
 }
 
 export function assertSameOrigin(req: Request): NextResponse | null {
-  const hostHeader = (req.headers.get('x-forwarded-host') || req.headers.get('host') || '').trim().toLowerCase();
   const allowedHosts = new Set<string>();
-  if (hostHeader) allowedHosts.add(hostHeader);
+  const rawHost = (req.headers.get('host') || '').split(',')[0]?.trim().toLowerCase();
+  if (rawHost) allowedHosts.add(rawHost);
+
+  const trustForwardedHost = process.env.TRUST_FORWARDED_HOST === 'true';
+  if (trustForwardedHost) {
+    const fwdHost = (req.headers.get('x-forwarded-host') || '').split(',')[0]?.trim().toLowerCase();
+    if (fwdHost) allowedHosts.add(fwdHost);
+  }
+
   try {
     allowedHosts.add(new URL(getSiteUrl()).host.toLowerCase());
   } catch {
@@ -92,7 +99,7 @@ export async function forwardBackendJson(
   req: Request,
   path: string,
   init: RequestInit = {},
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | unknown[] }> {
   const url = `${getServerApiBase()}${path}`;
   const mergedHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -114,12 +121,12 @@ export async function forwardBackendJson(
       signal: AbortSignal.timeout(8000),
     });
     const text = await res.text();
-    let parsed: Record<string, unknown> = {};
+    let parsed: Record<string, unknown> | unknown[] = {};
     if (text) {
       try {
         const jsonVal = JSON.parse(text) as unknown;
-        if (jsonVal && typeof jsonVal === 'object' && !Array.isArray(jsonVal)) {
-          parsed = jsonVal as Record<string, unknown>;
+        if (Array.isArray(jsonVal) || (jsonVal && typeof jsonVal === 'object')) {
+          parsed = jsonVal as Record<string, unknown> | unknown[];
         } else {
           parsed = { data: jsonVal };
         }

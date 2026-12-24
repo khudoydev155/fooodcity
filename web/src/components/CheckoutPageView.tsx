@@ -187,7 +187,7 @@ export function CheckoutPageView({
   const minOrderRequired = useMemo(() => {
     if (fulfillmentMode !== 'delivery') return 0;
     const mins = (config.branches || [])
-      .filter((b) => b.is_active !== false && b.delivery_enabled !== false && Number(b.min_order_amount) > 0)
+      .filter((b) => b.is_active !== false && b.delivery_enabled !== false && b.delivery_available !== false && Number(b.min_order_amount) > 0)
       .map((b) => Number(b.min_order_amount));
     return mins.length > 0 ? Math.min(...mins) : 0;
   }, [fulfillmentMode, config.branches]);
@@ -254,12 +254,13 @@ export function CheckoutPageView({
         items: availableItems.map((i) => ({ id: i.id, qty: i.qty, price: i.price })),
         fulfillmentMode,
         deliveryAddress,
+        ...(coords ? { location: `${coords.lat.toFixed(5)},${coords.lng.toFixed(5)}` } : {}),
         couponCode: appliedCoupon,
         usePoints,
         paymentMethod: effectivePaymentMethod,
         note,
       }),
-    [availableItems, fulfillmentMode, deliveryAddress, appliedCoupon, usePoints, effectivePaymentMethod, note],
+    [availableItems, fulfillmentMode, deliveryAddress, coords, appliedCoupon, usePoints, effectivePaymentMethod, note],
   );
 
   useEffect(() => {
@@ -292,6 +293,9 @@ export function CheckoutPageView({
             fulfillment_mode: fulfillmentMode,
             coupon_code: appliedCoupon || undefined,
             use_points: usePoints,
+            ...(fulfillmentMode === 'delivery' && coords
+              ? { location: { lat: coords.lat, lon: coords.lng } }
+              : {}),
           }),
         });
         const data = (await res.json().catch(() => ({}))) as WebQuoteResponse & { error?: string };
@@ -323,6 +327,7 @@ export function CheckoutPageView({
     hydrated,
     availableItems,
     fulfillmentMode,
+    coords,
     appliedCoupon,
     usePoints,
     authState.status,
@@ -378,7 +383,7 @@ export function CheckoutPageView({
           items: availableItems.map((i) => ({ id: i.id, qty: i.qty })),
           fulfillment_mode: fulfillmentMode,
           delivery_address: fulfillmentMode === 'pickup' ? 'Olib ketish' : deliveryAddress.trim(),
-          location: fulfillmentMode === 'delivery' && coords ? coords : undefined,
+          location: fulfillmentMode === 'delivery' && coords ? { lat: coords.lat, lon: coords.lng } : undefined,
           note: note.trim(),
           coupon_code: quote?.coupon_valid ? quote.coupon_code : undefined,
           use_points: usePoints,
@@ -475,6 +480,14 @@ export function CheckoutPageView({
         <Loader2 className="mx-auto h-10 w-10 animate-spin text-[var(--primary)]" aria-hidden="true" />
         <h2 className="text-xl font-black tabular-nums text-[var(--text)]">#{subState.lastOrderId}</h2>
         <p className="text-sm text-[var(--text2)]">{ct.placingOrderBtn}</p>
+        {subState.lastPaymentUrl ? (
+          <a
+            href={subState.lastPaymentUrl}
+            className="brand-gradient brand-shadow inline-flex items-center justify-center rounded-2xl px-6 py-3 text-sm font-black text-white transition-all hover:-translate-y-0.5 hover:brightness-105"
+          >
+            {ct.tracking.payNowBtn}
+          </a>
+        ) : null}
       </Card>
     );
   }
@@ -606,9 +619,9 @@ export function CheckoutPageView({
       {subState.phase === 'cart_conflict' ||
       (syncReport && (syncReport.priceUpdates.length > 0 || syncReport.unavailableItems.length > 0)) ? (
         <Alert variant="warning" className="fc-animate-scale-in">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent-ink)]" aria-hidden="true" />
           <div className="space-y-1">
-            <p className="font-black text-[var(--accent-text)]">{ct.conflictTitle}</p>
+            <p className="font-black text-[var(--accent-ink)]">{ct.conflictTitle}</p>
             {subState.error ? <p className="font-semibold text-[var(--text)]">{subState.error}</p> : null}
           </div>
         </Alert>
@@ -733,6 +746,8 @@ export function CheckoutPageView({
                   <AddressMapPicker
                     locale={locale}
                     value={coords}
+                    branches={config.branches}
+                    maxRadiusKm={maxRadiusKm}
                     onChange={setCoords}
                     onAddressResolved={(resolved) => setDeliveryAddress(resolved)}
                   />
@@ -826,7 +841,7 @@ export function CheckoutPageView({
                 </p>
               ) : promoInput.trim().length > 0 &&
                 promoInput.trim().toUpperCase() !== (appliedCoupon || '') ? (
-                <p className="text-xs font-semibold text-[var(--accent-text)]">
+                <p className="text-xs font-semibold text-[var(--accent-ink)]">
                   {ct.unappliedPromoWarning}
                 </p>
               ) : null}
@@ -840,7 +855,7 @@ export function CheckoutPageView({
                 </div>
                 <p className="text-xs text-[var(--text2)]">{ct.loyaltySubtitle}</p>
                 {authState.status === 'verified' ? (
-                  <p className="text-xs font-extrabold tabular-nums text-[var(--accent-text)]">
+                  <p className="text-xs font-extrabold tabular-nums text-[var(--accent-ink)]">
                     {ct.loyaltyAvailablePrefix}: {pointsAvailable}
                   </p>
                 ) : (
@@ -986,7 +1001,7 @@ export function CheckoutPageView({
                   ) : null}
 
                   {quote.points_used_uzs > 0 ? (
-                    <div className="flex items-center justify-between text-[var(--accent-text)]">
+                    <div className="flex items-center justify-between text-[var(--accent-ink)]">
                       <span>{ct.loyaltyDiscountLabel}</span>
                       <span className="font-extrabold tabular-nums">
                         -{formatPrice(quote.points_used_uzs, locale)}

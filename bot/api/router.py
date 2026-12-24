@@ -238,7 +238,11 @@ async def get_categories(request: web.Request):
     except Exception as exc:
         logger.exception("Public menu category lookup failed")
         raise web.HTTPServiceUnavailable(text="Menu categories are temporarily unavailable") from exc
-    return web.json_response(cats, headers={"Cache-Control": "public, max-age=60"})
+    public_cats = [
+        {k: v for k, v in c.items() if k not in ("created_by", "updated_by", "deleted_at", "is_deleted")}
+        for c in cats
+    ]
+    return web.json_response(public_cats, headers={"Cache-Control": "public, max-age=60"})
 
 
 @routes.get("/api/payments/methods")
@@ -257,10 +261,11 @@ async def get_user_orders(request: web.Request):
     if not user_id:
         return web.json_response({"error": "Unauthorized"}, status=401)
     try:
-        orders = await db.get_user_orders(user_id)
+        orders = await db.get_user_orders(user_id, raise_on_error=True)
         return web.json_response(orders)
     except Exception:
-        return web.json_response([])
+        logger.exception("Legacy user orders lookup failed for user %s", user_id)
+        return web.json_response({"error": "Buyurtmalarni yuklab bo'lmadi"}, status=503)
 
 
 @routes.post("/api/user/orders/{order_id}/cancel")
@@ -353,7 +358,11 @@ async def get_order_status(request: web.Request):
     if not order or int(order.get("user_id") or 0) != int(user_id):
         return web.json_response({"error": "Order not found"}, status=404)
 
-    return web.json_response({
+    raw_addr = str(order.get("delivery_address") or "").strip().lower()
+    fulfillment_mode = order.get("delivery_type") or ("pickup" if raw_addr in {"olib ketish", "pickup"} else "delivery")
+    points_used = int(float(order.get("loyalty_points_used") or 0))
+    point_value_uzs = max(1, int(getattr(config, "LOYALTY_POINTS_VALUE", 10) or 10))
+    payload = {
         field: order.get(field)
         for field in (
             "id",
@@ -366,7 +375,11 @@ async def get_order_status(request: web.Request):
             "total",
             "rating",
         )
-    })
+    }
+    payload["fulfillment_mode"] = fulfillment_mode
+    payload["loyalty_points_used"] = points_used
+    payload["loyalty_points_used_uzs"] = points_used * point_value_uzs
+    return web.json_response(payload)
 
 
 @routes.post("/api/order/{order_id}/rate")
@@ -465,19 +478,25 @@ async def validate_coupon_api(request: web.Request):
         data = await _read_json_dict(request)
         if data is None:
             return web.json_response({"valid": False, "error": "Noto'g'ri JSON"}, status=400)
-        coupon_code = data.get("code")
-        subtotal = max(0.0, float(data.get("subtotal", 0) or 0))
-
+        coupon_code = str(data.get("code") or "").strip().upper()
         if not coupon_code:
-            return web.json_response({"valid": False, "error": "Kod xato"})
+            return web.json_response({"valid": False, "error": "Kod xato"}, status=400)
+        try:
+            import math
+            raw_sub = float(data.get("subtotal", 0) or 0)
+            if not math.isfinite(raw_sub) or raw_sub < 0:
+                return web.json_response({"valid": False, "error": "Subtotal noto'g'ri"}, status=400)
+            subtotal = raw_sub
+        except (TypeError, ValueError):
+            return web.json_response({"valid": False, "error": "Subtotal noto'g'ri"}, status=400)
 
         discount, error = await validate_coupon_for_order(coupon_code, int(user_id), subtotal)
         if error:
             return web.json_response({"valid": False, "error": error})
 
         coupon = await db._query(
-            "SELECT discount_type, discount_value FROM coupons WHERE code = %s",
-            (str(coupon_code).strip().upper(),),
+            "SELECT discount_type, discount_value, min_order_amount, valid_from, valid_until FROM coupons WHERE code = %s LIMIT 1",
+            (coupon_code,),
         )
         c_data = coupon[0] if coupon else {}
 
@@ -485,13 +504,17 @@ async def validate_coupon_api(request: web.Request):
             "valid": True,
             "discount": discount,
             "coupon": {
-                "code": str(coupon_code).strip().upper(),
+                "code": coupon_code,
                 "discount_type": c_data.get("discount_type"),
                 "discount_value": c_data.get("discount_value"),
+                "min_order_amount": c_data.get("min_order_amount") or 0,
+                "valid_from": c_data.get("valid_from"),
+                "valid_until": c_data.get("valid_until"),
             },
         })
-    except Exception as e:
-        return web.json_response({"valid": False, "error": str(e)}, status=500)
+    except Exception:
+        logger.exception("Coupon validation failed")
+        return web.json_response({"valid": False, "error": "Kuponni tekshirib bo'lmadi"}, status=500)
 
 
 @routes.post("/api/orders")
@@ -812,6 +835,11 @@ async def get_admin_orders_api(request: web.Request):
             status=status, search=search, limit=limit, offset=offset,
             start_date=start_date, end_date=end_date,
         )
+        point_value_uzs = max(1, int(getattr(config, "LOYALTY_POINTS_VALUE", 10) or 10))
+        for row in orders:
+            pts = int(float(row.get("loyalty_points_used") or 0))
+            row["loyalty_points_used"] = pts
+            row["loyalty_points_used_uzs"] = pts * point_value_uzs
     except Exception:
         logger.exception("Admin orders query failed")
         return web.json_response({"error": "Buyurtmalarni yuklab bo'lmadi"}, status=503)
@@ -966,6 +994,26 @@ async def add_courier_api(request: web.Request):
     return web.json_response({"success": True})
 
 
+@routes.get("/api/admin/orders/{id}")
+async def get_admin_order_detail_api(request: web.Request):
+    if not verify_admin_token(request):
+        return web.json_response({"error": "Unauthorized"}, status=401)
+    order_id = _clean_order_id(request.match_info["id"])
+    try:
+        matches = await db.get_admin_orders(search=order_id, limit=5)
+        order = next((o for o in matches if _clean_order_id(str(o.get("id") or "")) == order_id), None)
+        if not order:
+            return web.json_response({"error": "Buyurtma topilmadi"}, status=404)
+        point_value_uzs = max(1, int(getattr(config, "LOYALTY_POINTS_VALUE", 10) or 10))
+        pts = int(float(order.get("loyalty_points_used") or 0))
+        order["loyalty_points_used"] = pts
+        order["loyalty_points_used_uzs"] = pts * point_value_uzs
+        return web.json_response(order)
+    except Exception:
+        logger.exception("Admin order detail lookup failed for %s", order_id)
+        return web.json_response({"error": "Buyurtmani yuklab bo'lmadi"}, status=503)
+
+
 @routes.delete("/api/admin/couriers/{id}")
 async def remove_courier_api(request: web.Request):
     payload, err = require_admin_role(request, ("superadmin",))
@@ -976,10 +1024,12 @@ async def remove_courier_api(request: web.Request):
     except ValueError:
         return web.json_response({"error": "Noto'g'ri ID"}, status=400)
     success = await db.remove_courier(courier_id)
+    if not success:
+        return web.json_response({"error": "Kuryer topilmadi"}, status=404)
     from bot.middlewares.auth import invalidate_admin_cache
     invalidate_admin_cache(courier_id)
     await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "remove_courier", "user", str(courier_id))
-    return web.json_response({"success": success})
+    return web.json_response({"success": True})
 
 
 @routes.get("/api/courier/orders")
@@ -1042,7 +1092,11 @@ async def update_courier_order_status_api(request: web.Request):
 async def get_admin_menu_api(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
-    menu = await db.get_all_menu()
+    try:
+        menu = await db.get_all_menu(raise_on_error=True)
+    except Exception:
+        logger.exception("Admin menu query failed")
+        return web.json_response({"error": "Menyuni yuklab bo'lmadi"}, status=503)
     return web.json_response(menu)
 
 
@@ -1065,6 +1119,12 @@ async def add_menu_item_api(request: web.Request):
         return web.json_response({"error": "Valid price is required"}, status=400)
     if not data.get("category_id"):
         return web.json_response({"error": "Category is required"}, status=400)
+    raw_img = data.get("image_url")
+    if isinstance(raw_img, str) and raw_img.strip():
+        clean_img = raw_img.strip()
+        if not (clean_img.startswith(("https://", "http://")) or (clean_img.startswith("/") and not clean_img.startswith("//"))):
+            return web.json_response({"error": "Rasm URL faqat http(s) yoki nisbiy yo'l bo'lishi kerak"}, status=400)
+        data["image_url"] = clean_img
 
     item, err_msg, err_status = await db.add_menu_item_detailed(data)
     if item:
@@ -1086,6 +1146,11 @@ async def update_menu_item_api(request: web.Request):
                 return web.json_response({"error": "Narx 0 dan katta bo'lishi kerak"}, status=400)
         except (TypeError, ValueError):
             return web.json_response({"error": "Noto'g'ri narx"}, status=400)
+    if "image_url" in data and isinstance(data.get("image_url"), str) and data["image_url"].strip():
+        clean_img = data["image_url"].strip()
+        if not (clean_img.startswith(("https://", "http://")) or (clean_img.startswith("/") and not clean_img.startswith("//"))):
+            return web.json_response({"error": "Rasm URL faqat http(s) yoki nisbiy yo'l bo'lishi kerak"}, status=400)
+        data["image_url"] = clean_img
     item = await db.update_menu_item(item_id, data)
     if not item:
         return web.json_response({"error": "Mahsulot topilmadi yoki yangilab bo'lmadi"}, status=404)
@@ -1109,6 +1174,7 @@ async def delete_menu_item_api(request: web.Request):
 # IMAGE UPLOAD — POST /api/admin/menu/{id}/image
 # ---------------------------------------------------------------------------
 MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+_UPLOAD_RATE_TRACKER: TTLCache = TTLCache(maxsize=2000, ttl=60)
 
 
 @routes.post("/api/admin/menu/{id}/image")
@@ -1116,8 +1182,15 @@ async def upload_menu_image_api(request: web.Request):
     import logging as _logging
     _logger = _logging.getLogger("bot.api.image_upload")
 
-    if not verify_admin_token(request):
-        return web.json_response({"error": "Unauthorized"}, status=401)
+    payload, err = require_admin_role(request, ("staff", "admin", "superadmin"))
+    if err is not None:
+        return err
+    admin_id = int(payload.get("id") or 0)
+    upload_limit = max(1, int(getattr(config, "UPLOAD_RATE_LIMIT", 10) or 10))
+    cur_uploads = int(_UPLOAD_RATE_TRACKER.get(admin_id) or 0)
+    if cur_uploads >= upload_limit:
+        return web.json_response({"error": "Juda ko'p rasm yuklandi. Bir daqiqadan so'ng urinib ko'ring."}, status=429)
+    _UPLOAD_RATE_TRACKER[admin_id] = cur_uploads + 1
 
     item_id = request.match_info.get("id", "")
     _logger.info("image_upload.started item_id=%s", item_id)
@@ -1172,7 +1245,7 @@ async def upload_menu_image_api(request: web.Request):
         result = await ImageService.upload_product_image(
             product_code=product_code,
             raw_bytes=raw_bytes,
-            uploaded_by=0,
+            uploaded_by=admin_id,
         )
     except ImageServiceError as exc:
         return web.json_response({"error": "Image processing failed", "detail": str(exc)}, status=422)
@@ -1180,11 +1253,18 @@ async def upload_menu_image_api(request: web.Request):
         _logger.exception("image_upload.unexpected_error item_id=%s", item_id)
         return web.json_response({"error": "Internal server error", "detail": str(exc)}, status=500)
 
+    bucket_marker = f"/{config.STORAGE_BUCKET}/"
+    actual_storage_path = (
+        result.main_url.split(bucket_marker, 1)[1].split("?", 1)[0]
+        if bucket_marker in (result.main_url or "")
+        else f"products/{product_code}/main.webp"
+    )
+
     return web.json_response({
         "success": True,
         "image_url": result.main_url,
         "image_thumb_url": result.thumb_url,
-        "storage_path": f"products/{product_code}/main.webp",
+        "storage_path": actual_storage_path,
         "was_duplicate": result.was_duplicate,
         "dimensions": list(result.dimensions),
         "size_main": result.size_main,
@@ -1202,7 +1282,11 @@ async def get_admin_users_api(request: web.Request):
         offset = int(request.query.get("offset", 0))
     except (TypeError, ValueError):
         limit, offset = 50, 0
-    users = await db.get_all_users(search=search, limit=limit, offset=offset)
+    try:
+        users = await db.get_all_users(search=search, limit=limit, offset=offset, raise_on_error=True)
+    except Exception:
+        logger.exception("Admin users query failed")
+        return web.json_response({"error": "Foydalanuvchilarni yuklab bo'lmadi"}, status=503)
     return web.json_response(users)
 
 
@@ -1215,11 +1299,15 @@ async def block_user_api(request: web.Request):
         user_id = int(request.match_info["id"])
     except ValueError:
         return web.json_response({"error": "Noto'g'ri user ID"}, status=400)
-    success = await db.update_user_block(user_id, True)
+    success, reason = await db.update_user_block_detailed(user_id, True)
+    if not success:
+        if reason == "not_found":
+            return web.json_response({"error": "Foydalanuvchi topilmadi"}, status=404)
+        return web.json_response({"error": "Foydalanuvchini bloklab bo'lmadi"}, status=503)
     from bot.middlewares.auth import invalidate_user_cache
     invalidate_user_cache(user_id)
     await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "block_user", "user", str(user_id))
-    return web.json_response({"success": success})
+    return web.json_response({"success": True})
 
 
 @routes.post("/api/admin/users/{id}/unblock")
@@ -1231,11 +1319,15 @@ async def unblock_user_api(request: web.Request):
         user_id = int(request.match_info["id"])
     except ValueError:
         return web.json_response({"error": "Noto'g'ri user ID"}, status=400)
-    success = await db.update_user_block(user_id, False)
+    success, reason = await db.update_user_block_detailed(user_id, False)
+    if not success:
+        if reason == "not_found":
+            return web.json_response({"error": "Foydalanuvchi topilmadi"}, status=404)
+        return web.json_response({"error": "Foydalanuvchini blokdan chiqarib bo'lmadi"}, status=503)
     from bot.middlewares.auth import invalidate_user_cache
     invalidate_user_cache(user_id)
     await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "unblock_user", "user", str(user_id))
-    return web.json_response({"success": success})
+    return web.json_response({"success": True})
 
 
 @routes.post("/api/admin/users/{id}/cash-restriction")
@@ -1276,7 +1368,11 @@ async def set_user_cash_restriction_api(request: web.Request):
 async def get_admin_coupons_api(request: web.Request):
     if not verify_admin_token(request):
         return web.json_response({"error": "Unauthorized"}, status=401)
-    coupons = await db.get_all_coupons()
+    try:
+        coupons = await db.get_all_coupons(raise_on_error=True)
+    except Exception:
+        logger.exception("Admin coupons query failed")
+        return web.json_response({"error": "Kuponlarni yuklab bo'lmadi"}, status=503)
     return web.json_response(coupons)
 
 
@@ -1293,20 +1389,42 @@ async def create_coupon_api(request: web.Request):
         return web.json_response({"error": "Kupon kodi yoki turi noto'g'ri"}, status=400)
     try:
         discount_value = int(data.get("discount_value", 0))
+        min_order_amount = max(0, int(data.get("min_order_amount", 0) or 0))
+        max_uses = max(1, int(data.get("max_uses", 100) or 100))
     except (TypeError, ValueError):
-        return web.json_response({"error": "Chegirma qiymati noto'g'ri"}, status=400)
+        return web.json_response({"error": "Kupon son qiymatlari noto'g'ri"}, status=400)
     if discount_value <= 0 or (discount_type == "percent" and discount_value > 100):
         return web.json_response({"error": "Chegirma qiymati ruxsat etilgan oraliqda emas"}, status=400)
+
+    def _parse_iso_opt(raw_val: object) -> tuple[str | None, bool]:
+        if raw_val is None or raw_val == "":
+            return None, True
+        s = str(raw_val).strip()
+        try:
+            datetime.fromisoformat(s.replace("Z", "+00:00"))
+            return s, True
+        except ValueError:
+            return None, False
+
+    valid_from, vf_ok = _parse_iso_opt(data.get("valid_from"))
+    valid_until, vu_ok = _parse_iso_opt(data.get("valid_until"))
+    if not vf_ok or not vu_ok:
+        return web.json_response({"error": "Sana formati noto'g'ri (ISO 8601)"}, status=400)
+    if valid_from and valid_until:
+        if datetime.fromisoformat(valid_until.replace("Z", "+00:00")) < datetime.fromisoformat(valid_from.replace("Z", "+00:00")):
+            return web.json_response({"error": "valid_until valid_from dan oldin bo'lmasligi kerak"}, status=400)
 
     clean_row = {
         "id": str(uuid.uuid4()),
         "code": code,
         "discount_type": discount_type,
         "discount_value": discount_value,
-        "min_order_amount": max(0, int(data.get("min_order_amount", 0) or 0)),
-        "max_uses": max(1, int(data.get("max_uses", 100) or 100)),
+        "min_order_amount": min_order_amount,
+        "max_uses": max_uses,
         "used_count": 0,
         "is_active": bool(data.get("is_active", True)),
+        "valid_from": valid_from,
+        "valid_until": valid_until,
     }
     coupon = await db.create_coupon(clean_row)
     if not coupon:
@@ -1335,18 +1453,43 @@ async def _update_coupon_api_impl(request: web.Request):
             updates["min_order_amount"] = max(0, int(data["min_order_amount"]))
         except (TypeError, ValueError):
             return web.json_response({"error": "min_order_amount noto'g'ri"}, status=400)
-    if "discount_value" in data:
-        try:
-            val = int(data["discount_value"])
-            if val <= 0:
-                return web.json_response({"error": "discount_value 0 dan katta bo'lishi kerak"}, status=400)
+    if "discount_type" in data:
+        if data["discount_type"] not in ("percent", "fixed"):
+            return web.json_response({"error": "discount_type noto'g'ri"}, status=400)
+        updates["discount_type"] = data["discount_type"]
+    if "discount_value" in data or "discount_type" in updates:
+        existing_rows = await db._query("SELECT discount_type, discount_value FROM coupons WHERE id = %s LIMIT 1", (coupon_id,))
+        if not existing_rows:
+            return web.json_response({"error": "Kupon topilmadi"}, status=404)
+        eff_type = updates.get("discount_type") or existing_rows[0].get("discount_type")
+        if "discount_value" in data:
+            try:
+                val = int(data["discount_value"])
+            except (TypeError, ValueError):
+                return web.json_response({"error": "discount_value noto'g'ri"}, status=400)
+        else:
+            val = int(existing_rows[0].get("discount_value") or 0)
+        if val <= 0:
+            return web.json_response({"error": "discount_value 0 dan katta bo'lishi kerak"}, status=400)
+        if eff_type == "percent" and val > 100:
+            return web.json_response({"error": "Foiz 100 dan oshmasligi kerak"}, status=400)
+        if "discount_value" in data:
             updates["discount_value"] = val
-        except (TypeError, ValueError):
-            return web.json_response({"error": "discount_value noto'g'ri"}, status=400)
-    if "valid_from" in data:
-        updates["valid_from"] = data["valid_from"] or None
-    if "valid_until" in data:
-        updates["valid_until"] = data["valid_until"] or None
+    for dt_field in ("valid_from", "valid_until"):
+        if dt_field in data:
+            raw_dt = data[dt_field]
+            if raw_dt is None or raw_dt == "":
+                updates[dt_field] = None
+            else:
+                s = str(raw_dt).strip()
+                try:
+                    datetime.fromisoformat(s.replace("Z", "+00:00"))
+                except ValueError:
+                    return web.json_response({"error": f"{dt_field} sana formati noto'g'ri"}, status=400)
+                updates[dt_field] = s
+    if updates.get("valid_from") and updates.get("valid_until"):
+        if datetime.fromisoformat(updates["valid_until"].replace("Z", "+00:00")) < datetime.fromisoformat(updates["valid_from"].replace("Z", "+00:00")):
+            return web.json_response({"error": "valid_until valid_from dan oldin bo'lmasligi kerak"}, status=400)
 
     if not updates:
         return web.json_response({"error": "Yangilash uchun maydon kiritilmagan"}, status=400)
@@ -1425,6 +1568,12 @@ async def admin_broadcast_api(request: web.Request):
     msg = str(data.get("message") or "").strip()
     if not msg:
         return web.json_response({"error": "No message"}, status=400)
+    if len(msg) > 4000:
+        return web.json_response({"error": "Xabar juda uzun (maksimum 4000 belgi)"}, status=400)
+
+    recent_jobs = await db.get_recent_broadcast_jobs(limit=1)
+    if recent_jobs and recent_jobs[0].get("status") == "running":
+        return web.json_response({"error": "Oldingi xabarnoma hali yuborilmoqda. Tugashini kuting."}, status=409)
 
     bot = get_app_bot(request.app)
     if not bot:
@@ -1527,9 +1676,10 @@ async def update_admin_payment_settings_api(request: web.Request):
     ok = await db.update_payment_settings(
         str(data.get("card_number", "") or ""), str(data.get("card_holder", "") or "")
     )
-    if ok:
-        await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "update_payment_settings", "system_settings", "foodcity_bot")
-    return web.json_response({"success": ok})
+    if not ok:
+        return web.json_response({"error": "To'lov sozlamalarini saqlab bo'lmadi"}, status=503)
+    await db.log_admin_audit(int(payload.get("id") or 0), str(payload.get("role") or ""), "update_payment_settings", "system_settings", "foodcity_bot")
+    return web.json_response({"success": True})
 
 
 def _allowed_cors_origins() -> set[str]:

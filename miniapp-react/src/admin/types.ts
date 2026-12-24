@@ -41,6 +41,9 @@ export interface AdminOrder {
   subtotal?: number | null;
   delivery_fee?: number | null;
   discount?: number | null;
+  coupon_code?: string | null;
+  loyalty_points_used?: number | null;
+  loyalty_points_used_uzs?: number | null;
   note?: string | null;
   courier_id?: number | null;
   courier?: { full_name?: string | null; username?: string | null } | null;
@@ -49,7 +52,6 @@ export interface AdminOrder {
   payment_receipt_url?: string | null;
   payment_receipt_uploaded_at?: string | null;
   fulfillment_mode?: 'delivery' | 'pickup' | null;
-  loyalty_points_used?: number | null;
   sla_alerted_at?: string | null;
   customer_phone?: string | null;
   customer_name?: string | null;
@@ -67,6 +69,7 @@ export interface AdminMenuItem {
   description_en?: string;
   price: number;
   image_url?: string | null;
+  image_thumb_url?: string | null;
   emoji?: string | null;
   badge?: string | null;
   is_available: boolean;
@@ -84,15 +87,21 @@ export interface AdminUser {
   full_name?: string | null;
   username?: string | null;
   phone?: string | null;
+  phone_verified_at?: string | null;
+  language?: string | null;
   total_orders?: number | null;
   total_spent?: number | null;
   loyalty_points?: number | null;
   created_at: string;
+  last_active?: string | null;
   is_blocked?: boolean;
+  bot_blocked?: boolean;
   cash_payment_restricted?: boolean;
   cash_cancelled_count?: number | null;
   cash_blocked_until?: string | null;
   cash_restricted_reason?: string | null;
+  cash_restriction_updated_at?: string | null;
+  cash_restriction_updated_by?: number | null;
 }
 
 export interface AdminCoupon {
@@ -103,6 +112,8 @@ export interface AdminCoupon {
   min_order_amount?: number | null;
   used_count: number;
   max_uses: number;
+  valid_from?: string | null;
+  valid_until?: string | null;
   is_active: boolean;
 }
 

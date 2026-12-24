@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
+from bot.config import config
 from bot.database import db
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,8 @@ async def send_telegram_broadcast_detailed(
     """
     user_ids = await db.get_all_active_user_ids()
     safe_body = sanitize_telegram_html(msg)
-    html_text = f"📢 <b>GUSTO</b>\n\n{safe_body}"
+    site_name = escape(str(config.PUBLIC_SITE_NAME or "GUSTO").strip())
+    html_text = f"📢 <b>{site_name}</b>\n\n{safe_body}"
 
     job = await db.create_broadcast_job(str(msg), created_by=created_by, total_users=len(user_ids))
     job_id = str(job["id"]) if job and job.get("id") else None

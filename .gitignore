@@ -51,4 +51,5 @@ backup*.sql
 coverage/
 test-results/
 playwright-report/
+.logs/
 *.log
