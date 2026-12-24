@@ -77,10 +77,13 @@ export function TurnstileWidget({
         script.defer = true;
         document.head.appendChild(script);
       }
+      const handleError = () => onExpireRef.current?.();
       script.addEventListener('load', mountWidget);
+      script.addEventListener('error', handleError);
       return () => {
         cancelled = true;
         script?.removeEventListener('load', mountWidget);
+        script?.removeEventListener('error', handleError);
       };
     }
 

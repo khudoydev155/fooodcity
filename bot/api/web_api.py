@@ -199,6 +199,8 @@ async def web_auth_start_api(request: web.Request):
         return web.json_response({"error": captcha_err}, status=403)
 
     bot_username = await _resolve_bot_username(request)
+    if not bot_username:
+        return web.json_response({"error": "Telegram bot username sozlanmagan"}, status=503)
     provider = get_otp_provider()
     result = await provider.start_verification(
         phone=str(data.get("phone") or ""),
@@ -209,6 +211,8 @@ async def web_auth_start_api(request: web.Request):
     )
     if not result.ok:
         return web.json_response({"error": result.error}, status=result.status_code)
+    if not result.bot_url:
+        return web.json_response({"error": "Telegram tasdiqlash havolasi yaratilmadi"}, status=503)
 
     return web.json_response(
         {
@@ -315,11 +319,14 @@ async def web_user_orders_api(request: web.Request):
     except (TypeError, ValueError):
         limit = 20
     try:
-        orders = await db.get_user_orders(user_id, limit=limit)
+        user_row = await db.get_user(user_id)
+        if user_row and user_row.get("is_blocked"):
+            return web.json_response({"error": "Hisobingiz bloklangan"}, status=403, headers=_no_index_headers())
+        orders = await db.get_user_orders(user_id, limit=limit, raise_on_error=True)
         return web.json_response(orders, headers=_no_index_headers())
     except Exception:
         logger.exception("Web user orders lookup failed for user %s", user_id)
-        return web.json_response([], headers=_no_index_headers())
+        return web.json_response({"error": "Buyurtmalar tarixini yuklab bo'lmadi"}, status=503, headers=_no_index_headers())
 
 
 @routes.post("/api/web/quote")
@@ -411,10 +418,11 @@ async def create_web_order_api(request: web.Request):
             if user_data and user_data.get("is_blocked"):
                 return web.json_response({"error": "Sizning akkauntingiz bloklangan."}, status=403)
 
+            clean_coupon_code = str(payload.get("coupon_code") or "").strip() or None
             quote, quote_err = await calculate_order_quote(
                 raw_items=payload.get("items", []),
                 fulfillment_mode=str(payload.get("fulfillment_mode") or "delivery"),
-                coupon_code=payload.get("coupon_code"),
+                coupon_code=clean_coupon_code,
                 use_points=bool(payload.get("use_points", False)),
                 requested_points=payload.get("requested_points"),
                 user_id=user_id,
@@ -422,7 +430,7 @@ async def create_web_order_api(request: web.Request):
             if quote_err or not quote:
                 return web.json_response({"error": quote_err or "Buyurtma tarkibi noto'g'ri"}, status=400)
 
-            if payload.get("coupon_code") and not quote.coupon_valid:
+            if clean_coupon_code and not quote.coupon_valid:
                 return web.json_response({"error": quote.coupon_error or "Kupon yaroqsiz"}, status=400)
 
             session_phone = normalize_uz_phone(str(request.get("web_user_phone") or ""))
@@ -565,6 +573,8 @@ async def web_order_status_api(request: web.Request):
     raw_addr = str(order.get("delivery_address") or "").strip().lower()
     fulfillment_mode = "pickup" if raw_addr in {"olib ketish", "pickup"} else "delivery"
 
+    points_used = int(float(order.get("loyalty_points_used") or 0))
+    point_value_uzs = max(1, int(getattr(config, "LOYALTY_POINTS_VALUE", 10) or 10))
     body = {
         "id": order.get("id"),
         "status": order.get("status"),
@@ -573,6 +583,9 @@ async def web_order_status_api(request: web.Request):
         "subtotal": int(float(order.get("subtotal") or 0)),
         "delivery_fee": int(float(order.get("delivery_fee") or 0)),
         "discount": int(float(order.get("discount") or 0)),
+        "coupon_code": order.get("coupon_code"),
+        "loyalty_points_used": points_used,
+        "loyalty_points_used_uzs": points_used * point_value_uzs,
         "total": int(float(order.get("total") or 0)),
         "payment_method": order.get("payment_method") or "cash",
         "payment_status": order.get("payment_status") or "pending",

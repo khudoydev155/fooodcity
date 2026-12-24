@@ -238,19 +238,32 @@ async def adm_order_detail(call: CallbackQuery, **kwargs):
         "cancelled": "❌ Bekor qilingan",
     }
 
-    u_name = escape(str(user.get("full_name") or "Noma'lum"))
+    u_name = escape(str(order.get("customer_name") or user.get("full_name") or "Noma'lum"))
     u_user = escape(str(user.get("username") or "Yo'q"))
+    u_phone = escape(str(order.get("customer_phone") or user.get("phone") or "Yo'q"))
     o_address = escape(str(order.get("delivery_address") or "Yo'q"))
     o_note = escape(str(order.get("note") or "Yo'q"))
     clean_id = _parse_cb_order_id(order["id"])
+    p_method = str(order.get("payment_method") or "cash").upper()
+    p_status = str(order.get("payment_status") or "pending")
+    discount = int(order.get("discount") or 0)
+    points_used = int(order.get("loyalty_points_used") or 0)
+    extra_lines = ""
+    if discount > 0:
+        extra_lines += f"🎟 Chegirma: -{discount:,} so'm\n"
+    if points_used > 0:
+        extra_lines += f"⭐ Ballar: -{points_used:,}\n"
 
     text = (
         f"🔖 <b>Buyurtma #{escape(clean_id)}</b>\n\n"
         f"👤 <b>Mijoz:</b> {u_name} (@{u_user})\n"
+        f"📞 <b>Telefon:</b> {u_phone}\n"
         f"🆔 <b>ID:</b> <code>{user.get('id', '')}</code>\n\n"
         f"📦 <b>Tarkib:</b>\n{items_text}\n\n"
         f"🚚 Yetkazib berish: {order.get('delivery_fee', 0):,} so'm\n"
-        f"💰 <b>Jami: {order.get('total', 0):,} so'm</b>\n\n"
+        f"{extra_lines}"
+        f"💰 <b>Jami: {order.get('total', 0):,} so'm</b>\n"
+        f"💳 <b>To'lov:</b> {escape(p_method)} ({escape(p_status)})\n\n"
         f"📍 <b>Manzil:</b> {o_address}\n"
         f"📝 <b>Izoh:</b> {o_note}\n\n"
         f"📊 <b>Status:</b> {escape(status_map.get(order['status'], order['status']))}"
@@ -330,9 +343,14 @@ async def handle_rating(call: CallbackQuery, bot: Bot, **kwargs):
         return
 
     order_id = _parse_cb_order_id(raw_id)
-    ok = await db.update_order_rating(order_id, call.from_user.id, rating)
+    ok, reason = await db.update_order_rating_detailed(order_id, call.from_user.id, rating)
     if not ok:
-        await call.answer("Buyurtma topilmadi yoki sizga tegishli emas!", show_alert=True)
+        if reason == "already_rated":
+            await call.answer("Bu buyurtma allaqachon baholangan!", show_alert=True)
+        elif reason == "not_delivered":
+            await call.answer("Faqat yetkazilgan buyurtmani baholash mumkin!", show_alert=True)
+        else:
+            await call.answer("Buyurtma topilmadi yoki sizga tegishli emas!", show_alert=True)
         return
 
     await call.answer("Rahmat!")
@@ -647,10 +665,14 @@ async def adm_br_msg(message: Message, state: FSMContext, **kwargs):
     if not message.text:
         await message.answer("Iltimos, matn yuboring.")
         return
+    if len(message.text) > 4000:
+        await message.answer("Xabar juda uzun (maksimum 4000 belgi).")
+        return
+    from bot.utils.broadcast import sanitize_telegram_html
     await state.update_data(m=message.text)
     await state.set_state(BroadcastStates.confirm)
     await message.answer(
-        f"Yuborishni tasdiqlaysizmi?\n\n{escape(message.text)}",
+        f"Yuborishni tasdiqlaysizmi?\n\n{sanitize_telegram_html(message.text)}",
         parse_mode="HTML",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✅ Ha", callback_data="adm_br_send"),
@@ -670,11 +692,11 @@ async def adm_br_send(call: CallbackQuery, state: FSMContext, bot: Bot, **kwargs
     await state.clear()
     await call.answer("Yuborish boshlandi ✅")
     await call.message.answer("📤 Xabar orqa fonda barcha foydalanuvchilarga yuborilmoqda...")
-    asyncio.create_task(_run_telegram_broadcast(bot, msg, call.message))
+    asyncio.create_task(_run_telegram_broadcast(bot, msg, call.message, created_by=call.from_user.id))
 
 
-async def _run_telegram_broadcast(bot: Bot, msg: str, notify_message) -> None:
-    sent, total = await send_telegram_broadcast(bot, msg)
+async def _run_telegram_broadcast(bot: Bot, msg: str, notify_message, created_by: int = 0) -> None:
+    sent, total = await send_telegram_broadcast(bot, msg, created_by=created_by)
     logger.info(f"telegram_broadcast.finished sent={sent} total={total}")
     try:
         await notify_message.answer(f"✅ Yakunlandi: {sent} ta foydalanuvchiga yuborildi.")

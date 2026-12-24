@@ -99,7 +99,7 @@ export async function forwardBackendJson(
   req: Request,
   path: string,
   init: RequestInit = {},
-): Promise<{ ok: boolean; status: number; data: Record<string, unknown> }> {
+): Promise<{ ok: boolean; status: number; data: Record<string, unknown> | unknown[] }> {
   const url = `${getServerApiBase()}${path}`;
   const mergedHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -121,12 +121,12 @@ export async function forwardBackendJson(
       signal: AbortSignal.timeout(8000),
     });
     const text = await res.text();
-    let parsed: Record<string, unknown> = {};
+    let parsed: Record<string, unknown> | unknown[] = {};
     if (text) {
       try {
         const jsonVal = JSON.parse(text) as unknown;
-        if (jsonVal && typeof jsonVal === 'object' && !Array.isArray(jsonVal)) {
-          parsed = jsonVal as Record<string, unknown>;
+        if (Array.isArray(jsonVal) || (jsonVal && typeof jsonVal === 'object')) {
+          parsed = jsonVal as Record<string, unknown> | unknown[];
         } else {
           parsed = { data: jsonVal };
         }

@@ -47,13 +47,14 @@ export const supabaseClient: SupabaseClient | null =
 export const user = tg.initDataUnsafe?.user || { id: 111111, first_name: "Mijoz", language_code: "uz" };
 
 const isLang = (v: string): v is Lang => ['uz', 'ru', 'en'].includes(v);
-let storedLang = 'uz';
+let storedLang = '';
 try {
-  storedLang = localStorage.getItem('lang') || 'uz';
+  storedLang = localStorage.getItem('lang') || '';
 } catch {
   // Restricted WebView storage fallback
 }
-export const lang: Lang = isLang(storedLang) ? storedLang : 'uz';
+const tgLang = String(tg.initDataUnsafe?.user?.language_code || '').slice(0, 2).toLowerCase();
+export const lang: Lang = isLang(storedLang) ? storedLang : (isLang(tgLang) ? tgLang : 'uz');
 
 export const strings: Record<Lang, { search: string; add: string; cart: string }> = {
   uz: { search: "Qidirish...", add: "Qo'shish", cart: "Savatcha" },

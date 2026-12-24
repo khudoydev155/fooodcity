@@ -119,23 +119,28 @@ function CourierAssignBox({ order, onAssign }: {
           Kuryerlar ro'yxatini yuklab bo'lmadi.
           <button className="btn btn-outline sm" onClick={() => void loadCouriers()}>Qayta urinish</button>
         </div>
-      ) : courierLoadError ? (
-        <div className="admin-data-warning" role="status">Kuryerlar ro'yxati eskirgan bo'lishi mumkin.</div>
       ) : couriers.length === 0 ? (
         <div style={{ color: '#888', fontSize: 13 }}>Kuryerlar bo'limida avval kuryer qo'shing</div>
       ) : (
-        <select
-          className="form-select"
-          defaultValue=""
-          onChange={e => { if (e.target.value) onAssign(Number(e.target.value)); }}
-        >
-          <option value="" disabled>Kuryer tanlang...</option>
-          {couriers.map(c => (
-            <option key={c.user_id} value={c.user_id}>
-              {c.users?.full_name || c.users?.username || c.user_id}
-            </option>
-          ))}
-        </select>
+        <>
+          {courierLoadError && (
+            <div className="admin-data-warning" role="status" style={{ marginBottom: 8 }}>
+              Kuryerlar ro'yxati eskirgan bo'lishi mumkin.
+            </div>
+          )}
+          <select
+            className="form-select"
+            value={order.courier_id ?? ''}
+            onChange={e => { if (e.target.value) onAssign(Number(e.target.value)); }}
+          >
+            <option value="" disabled>Kuryer tanlang...</option>
+            {couriers.map(c => (
+              <option key={c.user_id} value={c.user_id}>
+                {c.users?.full_name || c.users?.username || c.user_id}
+              </option>
+            ))}
+          </select>
+        </>
       )}
     </div>
   );
@@ -150,6 +155,9 @@ function PaymentBadge({ order }: { order: AdminOrder }) {
     color = '#10B981';
   } else if (pStatus === 'rejected') {
     text = 'Rad etilgan';
+    color = '#EF4444';
+  } else if (pStatus === 'cancelled') {
+    text = 'Bekor qilingan';
     color = '#EF4444';
   } else if (method === 'click') {
     text = 'Click kutilmoqda';
@@ -249,15 +257,27 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
     day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
   });
   const items = order.items || [];
-  const subtotal = items.reduce((s, i) => s + ((i.price ?? 0) * (i.qty ?? 1)), 0);
+  const itemsSubtotal = items.reduce((s, i) => s + ((i.price ?? 0) * (i.qty ?? 1)), 0);
+  const subtotal = order.subtotal ?? itemsSubtotal;
   const deliveryFee = order.delivery_fee ?? 0;
   const discount = order.discount ?? 0;
-  const pointsDiscount = order.loyalty_points_used ?? 0;
+  const rawPointsCount = order.loyalty_points_used ?? 0;
+  const derivedPointsUzs = order.total != null
+    ? Math.max(0, subtotal + deliveryFee - discount - order.total)
+    : rawPointsCount * 10;
+  const pointsDiscount = order.loyalty_points_used_uzs ?? (rawPointsCount > 0 ? derivedPointsUzs : 0);
   const total = order.total ?? Math.max(0, subtotal + deliveryFee - discount - pointsDiscount);
   const isPickup = order.fulfillment_mode === 'pickup'
     || Boolean(order.delivery_address && ['olib ketish', 'pickup'].includes(order.delivery_address.trim().toLowerCase()));
   const displayName = order.customer_name || order.users?.full_name || "Noma'lum";
   const displayPhone = order.customer_phone || order.users?.phone;
+  const displayTelHref = safeTelHref(displayPhone);
+  const detailLat = order.location?.lat ?? order.location?.latitude;
+  const detailLon = order.location?.lon ?? order.location?.longitude;
+  const detailMapUrl = (detailLat !== undefined && detailLon !== undefined ? safeMapsCoordUrl(detailLat, detailLon) : '')
+    || (order.delivery_address && !isPickup
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.delivery_address)}`
+      : '');
 
   const btnStyle = (bg: string, full?: boolean): React.CSSProperties => ({
     flex: full ? undefined : 1, width: full ? '100%' : undefined, padding: 10,
@@ -282,15 +302,21 @@ function OrderDetailBody({ order, onStatusUpdate, onAssignCourier, onConfirmPaym
         <div style={{ color: '#888', fontSize: 11, textTransform: 'uppercase', marginBottom: 8 }}>MIJOZ MA&apos;LUMOTLARI</div>
         <div style={{ fontWeight: 700, fontSize: 15 }}>{displayName}</div>
         <div style={{ color: '#FFB800', fontSize: 13 }}>{order.users?.username ? '@' + order.users.username : '-'}</div>
-        {displayPhone && (
+        {displayPhone && displayTelHref && (
           <div style={{ color: '#CBD5E1', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
             <Phone size={14} aria-hidden="true" />
-            <a href={`tel:${displayPhone}`} style={{ color: '#93C5FD', textDecoration: 'none' }}>{displayPhone}</a>
+            <a href={displayTelHref} style={{ color: '#93C5FD', textDecoration: 'none' }}>{displayPhone}</a>
           </div>
         )}
         <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
           <MapPin size={14} aria-hidden="true" />
-          <span>{isPickup ? 'Olib ketish (Filial)' : (order.delivery_address || "Manzil ko'rsatilmagan")}</span>
+          {detailMapUrl && !isPickup ? (
+            <a href={detailMapUrl} target="_blank" rel="noreferrer" style={{ color: '#93C5FD', textDecoration: 'underline' }}>
+              {order.delivery_address || "Xaritada ko'rish"} ↗
+            </a>
+          ) : (
+            <span>{isPickup ? 'Olib ketish (Filial)' : (order.delivery_address || "Manzil ko'rsatilmagan")}</span>
+          )}
         </div>
         {order.note ? (
           <div style={{ color: '#aaa', fontSize: 13, marginTop: 4, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -388,9 +414,11 @@ function useOrderDetail(ctx: AdminCtx, reload: () => void) {
 
   return useCallback(async function showOrderDetail(orderId: string): Promise<void> {
     try {
-      const orders = await apiGet<AdminOrder[]>(`/api/admin/orders?search=${encodeURIComponent(orderId)}`);
-      const order = orders.find(x => x.id === orderId);
-      if (!order) return;
+      const order = await apiGet<AdminOrder>(`/api/admin/orders/${encodeURIComponent(orderId)}`);
+      if (!order) {
+        showToast('Buyurtma topilmadi', 'error');
+        return;
+      }
 
       const onStatusUpdate = async (id: string, status: AdminOrderStatus): Promise<void> => {
         if (!confirm('Tasdiqlaysizmi?')) return;
@@ -663,7 +691,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
         return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
       };
       const excelData = orders.map(o => {
-        const itemsStr = (o.items || []).map(i => `${i.name_uz} (x${i.qty})`).join(', ');
+        const itemsStr = (o.items || []).map(i => `${i.name_uz || i.name || i.name_ru || i.name_en || 'Taom'} (x${i.qty ?? 1})`).join(', ');
         return {
           "Buyurtma ID": csvSafe(o.id),
           "Sana": new Date(o.created_at).toLocaleString('uz-UZ'),
@@ -671,8 +699,15 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
           "Telefon": csvSafe(o.customer_phone || o.users?.phone || ""),
           "Manzil": csvSafe(o.delivery_address || ""),
           "Tarkibi": csvSafe(itemsStr),
+          "Oraliq Summa": o.subtotal ?? 0,
+          "Yetkazib berish": o.delivery_fee ?? 0,
+          "Chegirma": o.discount ?? 0,
+          "Kupon": csvSafe(o.coupon_code || ""),
           "Jami Summa": o.total ?? 0,
+          "To'lov usuli": csvSafe(o.payment_method || "cash"),
           "To'lov holati": csvSafe(o.payment_status || ""),
+          "Manba": csvSafe(o.order_source || "telegram"),
+          "Izoh": csvSafe(o.note || ""),
           "Status": csvSafe(o.status)
         };
       });
@@ -909,7 +944,7 @@ export function Dashboard({ ctx }: { ctx: AdminCtx }) {
             <PieChart size={18} color="#F4A900" aria-hidden="true" />
             <span>Top Mahsulotlar (Soni)</span>
           </h3>
-          {analyticsError && <div className="admin-data-error" role="alert">Analitikani yuklab bo'lmadi.</div>}
+          {analyticsError && <div className="admin-data-error" role="alert">Analitikani yuklab bo'lmadi. <button className="btn btn-outline sm" onClick={renderAnalytics}>Qayta urinish</button></div>}
           <canvas ref={topCanvas} style={{ maxHeight: 260 }}></canvas>
         </div>
       </div>
@@ -1063,8 +1098,8 @@ export function Orders({ ctx }: { ctx: AdminCtx }) {
         {ORDER_TABS.map(t => {
           const fallbackCounts = cachedCounts?.byStatus || counts;
           const tabCount = t.status
-            ? (status === t.status && orders ? orders.length : (fallbackCounts[t.status] || 0))
-            : (status === '' && orders ? orders.length : (cachedCounts?.total ?? orders?.length ?? 0));
+            ? (cachedCounts?.byStatus?.[t.status] ?? (status === t.status && orders ? orders.length : (fallbackCounts[t.status] || 0)))
+            : (cachedCounts?.total ?? orders?.length ?? 0);
           return (
             <button
               key={t.status}
@@ -1340,13 +1375,12 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/menu/categories`, {
-          headers: { 'Authorization': `Bearer ${getToken()}` }
-        });
-        const cats: AdminCategory[] = await res.json();
-        setCategories(cats);
-        if (!isEdit && cats.length > 0) {
-          setForm(f => f.category_id ? f : { ...f, category_id: cats[0].id });
+        const cats = await apiGet<AdminCategory[]>('/api/menu/categories');
+        if (Array.isArray(cats)) {
+          setCategories(cats);
+          if (!isEdit && cats.length > 0) {
+            setForm(f => f.category_id ? f : { ...f, category_id: cats[0].id });
+          }
         }
       } catch (err) { console.error('Cats load error:', err); }
     })();
@@ -1545,7 +1579,7 @@ function MenuFormBody({ item, saveRef, ctx, reload }: {
             <div style={{ color: '#888', fontSize: 11, marginTop: 4 }}>JPG, PNG, WEBP — max 10MB</div>
           </div>
         )}
-        <input type="file" ref={fileInput} accept="image/*" style={{ display: 'none' }}
+        <input type="file" ref={fileInput} accept="image/jpeg,image/png,image/webp" style={{ display: 'none' }}
           onChange={e => handleImageFile(e.target.files?.[0])} />
 
         {previewSrc && (
@@ -1572,10 +1606,7 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
 
   const loadCategories = useCallback(async (): Promise<void> => {
     try {
-      const res = await fetch(`${API_BASE}/api/menu/categories`, {
-        headers: { 'Authorization': `Bearer ${getToken()}` }
-      });
-      const data = await res.json();
+      const data = await apiGet<AdminCategory[]>('/api/menu/categories');
       if (Array.isArray(data)) {
         setCategoriesList(data);
       }
@@ -1755,49 +1786,68 @@ export function MenuView({ ctx }: { ctx: AdminCtx }) {
 
 // ─── USERS ───────────────────────────────────────────────────────────────────
 
+const USERS_PAGE_SIZE = 50;
+
 export function Users({ ctx }: { ctx: AdminCtx }) {
   const { showToast } = ctx;
   const [query, setQuery] = useState('');
   const debouncedQuery = useDebouncedValue(query);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [page, setPage] = useState(1);
+  const [busyUserId, setBusyUserId] = useState<number | null>(null);
   const [usersLoadState, setUsersLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const usersRequestId = useRef(0);
 
   const loadUsers = useCallback(async (): Promise<void> => {
+    const requestId = ++usersRequestId.current;
     try {
-      const data = await apiGet<AdminUser[]>(`/api/admin/users?search=${encodeURIComponent(debouncedQuery)}`);
+      const limit = page * USERS_PAGE_SIZE;
+      const data = await apiGet<AdminUser[]>(`/api/admin/users?search=${encodeURIComponent(debouncedQuery)}&limit=${limit}&offset=0`);
+      if (requestId !== usersRequestId.current) return;
       if (!Array.isArray(data)) throw new Error("Foydalanuvchilar noto'g'ri formatda keldi");
       setUsers(data);
       setUsersLoadState('ready');
     } catch (err) {
+      if (requestId !== usersRequestId.current) return;
       console.error('Users load failed:', err);
       setUsersLoadState('error');
     }
-  }, [debouncedQuery]);
+  }, [debouncedQuery, page]);
 
-  useEffect(() => { loadUsers(); }, [loadUsers]);
+  useEffect(() => { setPage(1); }, [debouncedQuery]);
+  useEffect(() => { void loadUsers(); }, [loadUsers]);
 
   async function toggleUserBlock(id: number, block: boolean): Promise<void> {
+    setBusyUserId(id);
     try {
       await apiPost(`/api/admin/users/${id}/${block ? 'block' : 'unblock'}`, {});
-      showToast('Bajarildi');
-      loadUsers();
-    } catch (err) { showToast('Xatolik yuz berdi', 'error'); }
+      showToast(block ? 'Foydalanuvchi bloklandi' : 'Foydalanuvchi blokdan chiqarildi');
+      await loadUsers();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    } finally {
+      setBusyUserId(null);
+    }
   }
 
   async function toggleCashRestriction(id: number, restricted: boolean): Promise<void> {
+    setBusyUserId(id);
     try {
       await apiPost(`/api/admin/users/${id}/cash-restriction`, {
         restricted,
         reason: restricted ? "Admin tomonidan naqd to'lov cheklandi" : null,
       });
       showToast(restricted ? "Naqd to'lov cheklandi" : "Naqd to'lov ruxsati tiklandi");
-      loadUsers();
+      await loadUsers();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    } finally {
+      setBusyUserId(null);
     }
   }
 
   const isSuperAdmin = ctx.adminRole === 'superadmin';
+  const canLoadMore = users.length >= page * USERS_PAGE_SIZE;
 
   return (
     <>
@@ -1821,8 +1871,8 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
             <input
               type="search"
               className="form-input"
-              style={{ paddingLeft: '2.1rem', width: '240px' }}
-              placeholder="Ism, username yoki telefon..."
+              style={{ paddingLeft: '2.1rem', width: '260px' }}
+              placeholder="Ism, @username, telefon yoki ID..."
               value={query}
               onChange={e => setQuery(e.target.value)}
             />
@@ -1839,7 +1889,7 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
               <th>Buyurtmalar</th>
               <th>Jami Xarajat</th>
               <th>Sodiqlik Ballari</th>
-              <th>Ro'yxatdan o'tgan</th>
+              <th>Sana / Faollik</th>
               <th>Holat</th>
               <th>Amallar</th>
             </tr>
@@ -1870,77 +1920,118 @@ export function Users({ ctx }: { ctx: AdminCtx }) {
                 </td>
               </tr>
             )}
-            {users.map(u => (
-              <tr key={u.id}>
-                <td>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{ width: 34, height: 34, borderRadius: 10, background: 'linear-gradient(135deg, rgba(255,107,0,0.25), rgba(255,255,255,0.08))', border: '1px solid rgba(255,255,255,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#FF922B', fontSize: '0.85rem' }}>
-                      {(u.full_name || u.username || '?').charAt(0).toUpperCase()}
+            {users.map(u => {
+              const telHref = safeTelHref(u.phone);
+              const isBusy = busyUserId === u.id;
+              const langCode = (u.language || 'uz').toUpperCase();
+              const blockedUntilText = u.cash_blocked_until
+                ? new Date(u.cash_blocked_until).toLocaleString('uz-UZ', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+                : null;
+              return (
+                <tr key={u.id}>
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                      <div style={{ width: 34, height: 34, borderRadius: 10, background: 'rgba(217,38,44,0.18)', border: '1px solid rgba(217,38,44,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, color: '#FF7B80', fontSize: '0.85rem', flexShrink: 0 }}>
+                        {(u.full_name || u.username || '?').charAt(0).toUpperCase()}
+                      </div>
+                      <div>
+                        <div style={{ fontWeight: 700, color: '#fff', display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span>{u.full_name || "Noma'lum"}</span>
+                          <span style={{ fontSize: '0.65rem', padding: '1px 5px', borderRadius: 4, background: 'rgba(255,255,255,0.08)', color: '#CBD5E1', fontWeight: 700 }}>{langCode}</span>
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--gray)', fontFamily: 'monospace' }}>
+                          {u.username ? `@${u.username} · ` : ''}ID: {u.id}
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <div style={{ fontWeight: 700, color: '#fff' }}>{u.full_name || "Noma'lum"}</div>
-                      <div style={{ fontSize: '0.76rem', color: 'var(--gray)' }}>@{u.username || '-'}</div>
-                    </div>
-                  </div>
-                </td>
-                <td style={{ color: '#CBD5E1', fontSize: '0.84rem' }}>
-                  {u.phone ? <a href={`tel:${u.phone}`} style={{ color: '#10B981', fontWeight: 600 }}>{u.phone}</a> : '—'}
-                </td>
-                <td style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums' }}>
-                  {u.total_orders || 0} ta
-                </td>
-                <td style={{ fontWeight: 700, color: '#F8FAFC', fontVariantNumeric: 'tabular-nums' }}>
-                  {(u.total_spent || 0).toLocaleString()} <small style={{ color: 'var(--gray)', fontWeight: 500 }}>so'm</small>
-                </td>
-                <td>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '2px 8px', borderRadius: 999, background: 'rgba(244,169,0,0.14)', border: '1px solid rgba(244,169,0,0.3)', color: '#FFB800', fontWeight: 700, fontSize: '0.78rem' }}>
-                    <Star size={12} fill="#FFB800" aria-hidden="true" />
-                    <span>{u.loyalty_points || 0}</span>
-                  </span>
-                </td>
-                <td style={{ color: 'var(--gray)', fontSize: '0.82rem' }}>
-                  {new Date(u.created_at).toLocaleDateString('uz-UZ')}
-                </td>
-                <td>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                    <span className={`badge ${u.is_blocked ? 'badge-cancelled' : 'badge-delivered'}`}>
-                      {u.is_blocked ? 'Bloklangan' : 'Faol'}
+                  </td>
+                  <td style={{ color: '#CBD5E1', fontSize: '0.84rem' }}>
+                    {u.phone && telHref ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <a href={telHref} style={{ color: '#10B981', fontWeight: 600 }}>{u.phone}</a>
+                        <span style={{ fontSize: '0.7rem', color: u.phone_verified_at ? '#34D399' : 'var(--gray)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                          {u.phone_verified_at ? <><CheckCircle2 size={11} aria-hidden="true" /> Tasdiqlangan</> : 'Tasdiqlanmagan'}
+                        </span>
+                      </div>
+                    ) : '—'}
+                  </td>
+                  <td style={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums' }}>
+                    {u.total_orders || 0} ta
+                  </td>
+                  <td style={{ fontWeight: 700, color: '#F8FAFC', fontVariantNumeric: 'tabular-nums' }}>
+                    {(Number(u.total_spent) || 0).toLocaleString()} <small style={{ color: 'var(--gray)', fontWeight: 500 }}>so'm</small>
+                  </td>
+                  <td>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '2px 8px', borderRadius: 999, background: 'rgba(244,169,0,0.14)', border: '1px solid rgba(244,169,0,0.3)', color: '#FFB800', fontWeight: 700, fontSize: '0.78rem' }}>
+                      <Star size={12} fill="#FFB800" aria-hidden="true" />
+                      <span>{u.loyalty_points || 0}</span>
                     </span>
-                    {u.cash_payment_restricted && (
-                      <span
-                        className="badge badge-cooking"
-                        title={u.cash_restricted_reason || "Naqd to'lov cheklangan"}
-                      >
-                        Naqd yopiq ({u.cash_cancelled_count || 0})
-                      </span>
+                  </td>
+                  <td style={{ color: 'var(--gray)', fontSize: '0.8rem' }}>
+                    <div>{new Date(u.created_at).toLocaleDateString('uz-UZ')}</div>
+                    {u.last_active && (
+                      <div style={{ fontSize: '0.71rem', opacity: 0.78 }}>
+                        Faol: {new Date(u.last_active).toLocaleDateString('uz-UZ')}
+                      </div>
                     )}
-                  </div>
-                </td>
-                <td>
-                  {isSuperAdmin ? (
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        className={`btn sm ${u.is_blocked ? 'btn-success' : 'btn-outline'}`}
-                        onClick={() => toggleUserBlock(u.id, !u.is_blocked)}
-                      >
-                        {u.is_blocked ? 'Ochish' : 'Bloklash'}
-                      </button>
-                      <button
-                        className={`btn sm ${u.cash_payment_restricted ? 'btn-success' : 'btn-outline'}`}
-                        onClick={() => toggleCashRestriction(u.id, !u.cash_payment_restricted)}
-                      >
-                        {u.cash_payment_restricted ? 'Naqdni ochish' : 'Naqdni cheklash'}
-                      </button>
+                  </td>
+                  <td>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                      <span className={`badge ${u.is_blocked ? 'badge-cancelled' : 'badge-delivered'}`}>
+                        {u.is_blocked ? 'Bloklangan' : 'Faol'}
+                      </span>
+                      {u.bot_blocked && (
+                        <span className="badge badge-cancelled" title="Mijoz Telegram botni bloklagan — xabarnomalar yetib bormaydi">
+                          Bot bloklangan
+                        </span>
+                      )}
+                      {u.cash_payment_restricted ? (
+                        <span
+                          className="badge badge-cooking"
+                          title={`${u.cash_restricted_reason || "Naqd to'lov cheklangan"}${blockedUntilText ? ` · gacha: ${blockedUntilText}` : ''}`}
+                        >
+                          Naqd yopiq ({u.cash_cancelled_count || 0}){blockedUntilText ? ` · ${blockedUntilText}` : ''}
+                        </span>
+                      ) : (u.cash_cancelled_count ?? 0) > 0 ? (
+                        <span style={{ fontSize: '0.7rem', color: '#FDE68A' }}>
+                          Bekor (naqd): {u.cash_cancelled_count}
+                        </span>
+                      ) : null}
                     </div>
-                  ) : (
-                    <span style={{ fontSize: '0.75rem', color: 'var(--gray)' }}>Superadmin</span>
-                  )}
-                </td>
-              </tr>
-            ))}
+                  </td>
+                  <td>
+                    {isSuperAdmin ? (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          className={`btn sm ${u.is_blocked ? 'btn-success' : 'btn-outline'}`}
+                          disabled={isBusy}
+                          onClick={() => toggleUserBlock(u.id, !u.is_blocked)}
+                        >
+                          {u.is_blocked ? 'Ochish' : 'Bloklash'}
+                        </button>
+                        <button
+                          className={`btn sm ${u.cash_payment_restricted ? 'btn-success' : 'btn-outline'}`}
+                          disabled={isBusy}
+                          onClick={() => toggleCashRestriction(u.id, !u.cash_payment_restricted)}
+                        >
+                          {u.cash_payment_restricted ? 'Naqdni ochish' : 'Naqdni cheklash'}
+                        </button>
+                      </div>
+                    ) : (
+                      <span style={{ fontSize: '0.75rem', color: 'var(--gray)' }}>Superadmin</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
+      {canLoadMore && (
+        <div style={{ textAlign: 'center', marginTop: '0.5rem', marginBottom: '1.5rem' }}>
+          <button className="btn btn-outline" onClick={() => setPage(p => p + 1)}>Yana yuklash</button>
+        </div>
+      )}
     </>
   );
 }
@@ -2206,7 +2297,7 @@ export function Coupons({ ctx }: { ctx: AdminCtx }) {
                         onClick={() => void toggleCouponActive(c)}
                         title={c.is_active ? "Faolsizlantirish" : "Yoqish"}
                       >
-                        {c.is_active ? "O'chirish" : 'Yoqish'}
+                        {c.is_active ? 'Faolsizlantirish' : 'Yoqish'}
                       </button>
                       <button
                         className="btn btn-outline sm"
@@ -2295,10 +2386,10 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
     if (!confirm('Haqiqatdan ham BARCHA mijozlarga ushbu xabarni yuborishni tasdiqlaysizmi?')) return;
     setSending(true);
     try {
-      await apiPost('/api/admin/broadcast', { message: text, confirmed: true });
+      await apiPost('/api/admin/broadcast', { message: text });
       showToast('Ommaviy xabar yuborish boshlandi!', 'success');
       setText('');
-      void loadJobs();
+      window.setTimeout(() => void loadJobs(), 800);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi!', 'error');
     } finally {
@@ -2336,6 +2427,7 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
               ref={textareaRef}
               className="form-textarea"
               rows={9}
+              maxLength={4000}
               placeholder="Assalomu alaykum! Bugun barcha buyurtmalarga 15% chegirma..."
               value={text}
               onChange={e => setText(e.target.value)}
@@ -2385,7 +2477,7 @@ export function Broadcast({ ctx }: { ctx: AdminCtx }) {
                   <div key={j.id} style={{ background: '#0F172A', borderRadius: 10, padding: '8px 12px', border: '1px solid rgba(255,255,255,0.06)', fontSize: '0.78rem' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                       <strong style={{ color: j.status === 'completed' ? '#10B981' : j.status === 'failed' ? '#EF4444' : '#F59E0B' }}>
-                        {j.status === 'running' ? 'Yuborilmoqda...' : j.status === 'completed' ? 'Yakunlandi' : j.status}
+                        {j.status === 'running' ? 'Yuborilmoqda...' : j.status === 'completed' ? 'Yakunlandi' : j.status === 'failed' ? 'Xatolik' : j.status}
                       </strong>
                       <span style={{ color: '#94A3B8' }}>Jami: {j.total_users}</span>
                     </div>
@@ -2586,6 +2678,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
   const [paymeTestMode, setPaymeTestMode] = useState(true);
   const [paymeIsConfigured, setPaymeIsConfigured] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadSettings = useCallback(async (): Promise<void> => {
@@ -2602,10 +2695,11 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
         setPaymeTestMode(Boolean(cpRes.payme_test_mode));
         setPaymeIsConfigured(Boolean(cpRes.payme_is_configured));
       }
-    } catch {
-      showToast("Sozlamalarni yuklab bo'lmadi", 'error');
-    } finally {
+      setLoadError(false);
       setLoaded(true);
+    } catch (err) {
+      setLoadError(true);
+      showToast(err instanceof Error ? err.message : "Sozlamalarni yuklab bo'lmadi", 'error');
     }
   }, [showToast]);
 
@@ -2614,6 +2708,7 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
   }, [loadSettings]);
 
   async function saveClickPayme(): Promise<void> {
+    if (!loaded || loadError) return;
     setBusy(true);
     try {
       const payload: Record<string, unknown> = {
@@ -2626,17 +2721,16 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
       if (clickSecretKey.trim()) payload.click_secret_key = clickSecretKey.trim();
       if (paymeSecretKey.trim()) payload.payme_secret_key = paymeSecretKey.trim();
 
-      const res = await apiPut<{ success?: boolean }>('/api/admin/click-payme-settings', payload);
-      if (res.success) {
-        showToast('Click & Payme sozlamalari saqlandi', 'success');
-        setClickSecretKey('');
-        setPaymeSecretKey('');
-        await loadSettings();
-      } else {
-        showToast('Saqlanmadi', 'error');
-      }
-    } catch { showToast('Xatolik yuz berdi', 'error'); }
-    finally { setBusy(false); }
+      await apiPut<{ success?: boolean }>('/api/admin/click-payme-settings', payload);
+      showToast('Click & Payme sozlamalari saqlandi', 'success');
+      setClickSecretKey('');
+      setPaymeSecretKey('');
+      await loadSettings();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Xatolik yuz berdi', 'error');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -2721,18 +2815,24 @@ export function Settings({ ctx }: { ctx: AdminCtx }) {
             </div>
             <div className="form-group" style={{ marginTop: '0.75rem' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.84rem', color: '#E2E8F0', cursor: 'pointer' }}>
-                <input type="checkbox" checked={paymeTestMode} onChange={e => setPaymeTestMode(e.target.checked)} />
+                <input type="checkbox" checked={paymeTestMode} disabled={!loaded || loadError || busy} onChange={e => setPaymeTestMode(e.target.checked)} />
                 <span>Payme Test / Sandbox rejimi</span>
               </label>
             </div>
           </div>
         </div>
 
-        <div style={{ gridColumn: '1 / -1' }}>
+        <div style={{ gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+          {loadError && (
+            <div className="admin-data-error" role="alert">
+              Sozlamalarni yuklab bo&apos;lmadi. Mavjud kalitlar o&apos;chib ketmasligi uchun saqlash bloklangan.
+              <button className="btn btn-outline sm" onClick={() => void loadSettings()}>Qayta urinish</button>
+            </div>
+          )}
           <button
             className="btn btn-primary"
             style={{ width: '100%', padding: '0.85rem', justifyContent: 'center' }}
-            disabled={busy || !loaded}
+            disabled={busy || !loaded || loadError}
             onClick={saveClickPayme}
           >
             <Save size={16} aria-hidden="true" />

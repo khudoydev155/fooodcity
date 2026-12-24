@@ -27,6 +27,7 @@ sentry_dsn = getattr(config, "SENTRY_DSN", None) or os.getenv("SENTRY_DSN")
 if sentry_dsn:
     sentry_sdk.init(
         dsn=sentry_dsn,
+        environment="local" if (config.LOCAL_API_ONLY or config.LOCAL_POLLING) else "production",
         traces_sample_rate=0.2,
         send_default_pii=False,
     )

@@ -218,3 +218,5 @@ def validate_startup_config(cfg: "Settings") -> None:
         )
     if is_prod and not cfg.ADMIN_CHAT_ID and not cfg.SUPERADMIN_IDS:
         logger.warning("ADMIN_CHAT_ID and SUPERADMIN_IDS are unset; Telegram admin alerts/commands will have no recipients.")
+    if is_prod and cfg.PAYME_MERCHANT_ID and cfg.PAYME_SECRET_KEY and cfg.PAYME_TEST_MODE:
+        logger.warning("PAYME_TEST_MODE is true in production while Payme credentials are configured; switch to false for live payments.")

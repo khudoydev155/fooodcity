@@ -1,21 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'path';
-import https from 'node:https';
-import dns from 'node:dns';
-
-const ipv6Agent = new https.Agent({
-  lookup: (hostname, options, callback) => {
-    if (typeof options === 'function') {
-      callback = options;
-      options = {};
-    }
-    if (hostname.includes('supabase.co')) {
-      return callback(null, [{ address: '2606:4700:440b::ac40:911a', family: 6 }]);
-    }
-    return dns.lookup(hostname, options, callback);
-  }
-});
 
 const supabaseTarget = (process.env.VITE_SUPABASE_URL || '').trim();
 
@@ -41,8 +26,7 @@ export default defineConfig({
             '/supabase-proxy': {
               target: supabaseTarget,
               changeOrigin: true,
-              rewrite: (path) => path.replace(/^\/supabase-proxy/, ''),
-              agent: ipv6Agent
+              rewrite: (path) => path.replace(/^\/supabase-proxy/, '')
             }
           }
         : {})

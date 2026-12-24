@@ -322,11 +322,13 @@ async def update_admin_click_payme_settings(request: web.Request):
 
     if updates:
         try:
-            await db._update_rows(
+            updated_rows = await db._update_rows(
                 "system_settings",
                 updates,
                 {"id": "foodcity_bot"},
             )
+            if not updated_rows:
+                return web.json_response({"error": "Tizim sozlamalari qatori topilmadi"}, status=404)
             db.invalidate_settings_cache()
             await db.log_admin_audit(
                 int((payload or {}).get("id") or 0),

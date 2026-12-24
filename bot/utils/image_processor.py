@@ -9,8 +9,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MiB
 MAX_IMAGE_PIXELS = 12_000_000  # safety cap for product images
-# Keep Pillow's global limit high enough for promo banners (40 MP) while enforcing 12 MP per-image here
-Image.MAX_IMAGE_PIXELS = max(Image.MAX_IMAGE_PIXELS or 40_000_000, 40_000_000)
+# Keep Pillow's global limit bounded for promo banners (20 MP) while enforcing 12 MP per product image here
+Image.MAX_IMAGE_PIXELS = 20_000_000
 
 MAIN_MAX_SIZE = (800, 800)
 THUMB_SIZE = (300, 300)

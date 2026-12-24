@@ -1,7 +1,9 @@
 [Unit]
-Description=Food City Next.js Public Web Storefront
+Description=GUSTO Next.js Public Web Storefront
 After=network-online.target fooodcity-bot.service
 Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -11,9 +13,13 @@ WorkingDirectory=/opt/fooodcity/web
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=BACKEND_INTERNAL_URL=http://127.0.0.1:8000
-ExecStart=/usr/bin/npm run start
-Restart=always
+ExecStart=/opt/fooodcity/web/node_modules/.bin/next start -H 127.0.0.1 -p 3000
+Restart=on-failure
 RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
 StandardOutput=journal
 StandardError=journal
 

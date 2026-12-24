@@ -20,6 +20,9 @@ function paymentNote(order: AdminOrder): { text: string; color: string; kind: 'p
   const method = order.payment_method || 'cash';
   const paid = order.payment_status === 'paid';
   if (paid) return { text: "To'langan — pul olmang", color: '#10B981', kind: 'paid' };
+  if (order.payment_status === 'cancelled' || order.payment_status === 'rejected') {
+    return { text: "To'lov bekor qilingan / rad etilgan — admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
+  }
   if (method === 'cash') return { text: `Naqd oling: ${formatMoney(order.total)}`, color: '#F59E0B', kind: 'cash' };
   return { text: "Onlayn to'lov hali tasdiqlanmagan — pul olishdan oldin admin bilan bog'laning", color: '#EF4444', kind: 'pending' };
 }
@@ -72,12 +75,12 @@ function OrderCard({ order, onStatusChange, busy }: {
           </a>
         </div>
       )}
-      {order.delivery_address && (
+      {(order.delivery_address || mapUrl) && (
         <div style={{ marginBottom: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
           <MapPin size={15} aria-hidden="true" />
           {mapUrl ? (
             <a href={mapUrl} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'underline' }}>
-              {order.delivery_address} ↗
+              {order.delivery_address || "Xaritada ko'rish"} ↗
             </a>
           ) : (
             <span>{order.delivery_address}</span>
@@ -93,7 +96,7 @@ function OrderCard({ order, onStatusChange, busy }: {
 
       <div style={{ fontSize: '0.9rem', opacity: 0.85, marginBottom: 12 }}>
         {(order.items || []).map((it, i) => (
-          <div key={i}>{it.name || it.name_uz} × {it.qty}</div>
+          <div key={i}>{it.name || it.name_uz || it.name_ru || it.name_en || 'Taom'} × {it.qty ?? 1}</div>
         ))}
       </div>
 
@@ -137,10 +140,13 @@ export default function CourierApp({ showToast, onLogout }: {
   // ko'rilgan) buyurtmalardan ajratish uchun — admin panelidagidek,
   // faqat ID emas, KO'RILGAN barcha ID'lar to'plami saqlanadi.
   const seenIdsRef = useRef<Set<string> | null>(null);
+  const requestIdRef = useRef(0);
 
   const load = useCallback(async () => {
+    const requestId = ++requestIdRef.current;
     try {
       const data = await apiGet<AdminOrder[]>('/api/courier/orders');
+      if (requestId !== requestIdRef.current) return;
       const list = Array.isArray(data) ? data : [];
 
       if (seenIdsRef.current === null) {
@@ -163,6 +169,7 @@ export default function CourierApp({ showToast, onLogout }: {
       setOrders(list);
       setLoadError(false);
     } catch (error) {
+      if (requestId !== requestIdRef.current) return;
       console.error('Courier orders refresh failed:', error);
       setLoadError(true);
     }

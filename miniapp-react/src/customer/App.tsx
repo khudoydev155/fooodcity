@@ -71,10 +71,14 @@ interface PublicBranch {
   name_en?: string;
   latitude?: number | null;
   longitude?: number | null;
+  lat?: number | null;
+  lon?: number | null;
+  lng?: number | null;
   radius_km?: number | null;
   min_order_amount?: number | null;
   is_active?: boolean;
   delivery_enabled?: boolean;
+  delivery_available?: boolean;
 }
 
 interface PricingConfig {
@@ -162,6 +166,30 @@ function formatUzPhone(value: string): string {
   if (core.length >= 5) res += '-' + core.slice(5, 7);
   if (core.length >= 7) res += '-' + core.slice(7, 9);
   return res;
+}
+
+function safeStorageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeStorageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Restricted WebView storage fallback
+  }
+}
+
+function safeStorageRemove(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Restricted WebView storage fallback
+  }
 }
 
 function readStoredWishlist(): string[] {
@@ -292,13 +320,13 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>({ points: 0, orders: 0, spent: 0 });
   const [phoneVerified, setPhoneVerified] = useState<boolean | null>(null);
   const [phoneNumber, setPhoneNumber] = useState<string | null>(null);
-  const [customerPhone, setCustomerPhone] = useState<string>(() => localStorage.getItem('foodcity-customer-phone') || '');
+  const [customerPhone, setCustomerPhone] = useState<string>(() => safeStorageGet('foodcity-customer-phone') || '');
   const [phoneError, setPhoneError] = useState<string>('');
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentMode>('delivery');
   const [cancelOrderId, setCancelOrderId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
-    localStorage.getItem('foodcity-theme') === 'dark' ? 'dark' : 'light'
+    safeStorageGet('foodcity-theme') === 'dark' ? 'dark' : 'light'
   );
   const [successOrderNum, setSuccessOrderNum] = useState('');
   const [successPoints, setSuccessPoints] = useState<string | null>(null);
@@ -308,9 +336,9 @@ export default function App() {
   const [trackingPayment, setTrackingPayment] = useState<TrackingPayment | null>(null);
   const [showRating, setShowRating] = useState(false);
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
-  const [avatarId, setAvatarId] = useState<string>(() => localStorage.getItem(AVATAR_KEY) || 'm1');
+  const [avatarId, setAvatarId] = useState<string>(() => safeStorageGet(AVATAR_KEY) || 'm1');
   const [useTelegramPhoto, setUseTelegramPhoto] = useState(() =>
-    Boolean(tg.initDataUnsafe?.user?.photo_url) && localStorage.getItem('foodcity-profile-photo') !== 'avatar'
+    Boolean(tg.initDataUnsafe?.user?.photo_url) && safeStorageGet('foodcity-profile-photo') !== 'avatar'
   );
   const [cartBump, setCartBump] = useState(false);
 
@@ -333,7 +361,7 @@ export default function App() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem('foodcity-theme', theme);
+    safeStorageSet('foodcity-theme', theme);
   }, [theme]);
 
   useEffect(() => {
@@ -584,12 +612,14 @@ export default function App() {
   let discount = 0;
   if (appliedCoupon) {
     if (appliedCoupon.discount_type === 'percent') {
-      discount = Math.floor(subtotal * (appliedCoupon.discount_value / 100));
+      const pct = Math.min(100, Math.max(0, Number(appliedCoupon.discount_value) || 0));
+      discount = Math.floor(subtotal * (pct / 100));
     } else if (appliedCoupon.discount_value) {
-      discount = appliedCoupon.discount_value;
+      discount = Number(appliedCoupon.discount_value) || 0;
     } else {
-      discount = appliedCoupon.discount || 0;
+      discount = Number(appliedCoupon.discount) || 0;
     }
+    discount = Math.min(Math.max(0, discount), subtotal);
   }
 
   const pointValue = pricingConfig.pointValueUzs > 0 ? pricingConfig.pointValueUzs : 10;
@@ -621,15 +651,21 @@ export default function App() {
 
   let deliveryZoneError: string | null = null;
   if (fulfillmentMode === 'delivery') {
-    const activeBranches = branches.filter(b => b.is_active !== false && b.delivery_enabled !== false);
-    const geoBranches = activeBranches.filter(
-      b => typeof b.latitude === 'number' && typeof b.longitude === 'number'
+    const activeBranches = branches.filter(
+      b => b.is_active !== false && b.delivery_available !== false && b.delivery_enabled !== false
     );
+    const geoBranches = activeBranches.filter(b => {
+      const lat = b.latitude ?? b.lat;
+      const lon = b.longitude ?? b.lon ?? b.lng;
+      return typeof lat === 'number' && Number.isFinite(lat) && typeof lon === 'number' && Number.isFinite(lon);
+    });
     let matchedBranch: PublicBranch | null = null;
     if (geoCoords && geoBranches.length > 0) {
       let bestDist = Number.POSITIVE_INFINITY;
       for (const b of geoBranches) {
-        const dist = haversineKm(geoCoords.lat, geoCoords.lon, Number(b.latitude), Number(b.longitude));
+        const lat = Number(b.latitude ?? b.lat);
+        const lon = Number(b.longitude ?? b.lon ?? b.lng);
+        const dist = haversineKm(geoCoords.lat, geoCoords.lon, lat, lon);
         if (dist < bestDist) {
           bestDist = dist;
           matchedBranch = b;
@@ -1133,11 +1169,17 @@ export default function App() {
       }
 
       if (data.status === 'delivered') {
-        if (trackingInterval.current) clearInterval(trackingInterval.current);
+        if (trackingInterval.current) {
+          clearInterval(trackingInterval.current);
+          trackingInterval.current = null;
+        }
         setShowRating(data.rating === null || data.rating === undefined);
       }
       if (data.status === 'cancelled') {
-        if (trackingInterval.current) clearInterval(trackingInterval.current);
+        if (trackingInterval.current) {
+          clearInterval(trackingInterval.current);
+          trackingInterval.current = null;
+        }
       }
     } catch (e) {
       console.error('Tracking error:', e);
@@ -1265,7 +1307,7 @@ export default function App() {
         if (data.phone_number) {
           const formatted = formatUzPhone(data.phone_number);
           setCustomerPhone(prev => prev || formatted);
-          localStorage.setItem('foodcity-customer-phone', formatted);
+          safeStorageSet('foodcity-customer-phone', formatted);
         }
       } catch (error) {
         console.error('Profile load failed:', error);
@@ -1276,20 +1318,20 @@ export default function App() {
   function handlePhoneChange(e: React.ChangeEvent<HTMLInputElement>): void {
     const formatted = formatUzPhone(e.target.value);
     setCustomerPhone(formatted);
-    localStorage.setItem('foodcity-customer-phone', formatted);
+    safeStorageSet('foodcity-customer-phone', formatted);
     if (phoneError) setPhoneError('');
   }
 
   function changeLang(e: React.ChangeEvent<HTMLSelectElement>): void {
     const selected = e.currentTarget.value;
     if (selected !== 'uz' && selected !== 'ru' && selected !== 'en') return;
-    localStorage.setItem('lang', selected);
+    safeStorageSet('lang', selected);
     window.location.reload();
   }
 
   function selectAvatar(id: string): void {
     saveAvatar(id);
-    localStorage.setItem('foodcity-profile-photo', 'avatar');
+    safeStorageSet('foodcity-profile-photo', 'avatar');
     setUseTelegramPhoto(false);
     setAvatarId(id);
     tg.HapticFeedback.selectionChanged();
@@ -1519,8 +1561,18 @@ export default function App() {
                 }
               }}
               onClick={() => {
-                const safeLink = sanitizeHttpUrl(visibleBanner.link_url, true);
-                if (safeLink) window.open(safeLink, '_blank', 'noopener,noreferrer');
+                const rawLink = (visibleBanner.link_url || '').trim();
+                if (/^tg:\/\//i.test(rawLink)) {
+                  if (tg?.openTelegramLink) tg.openTelegramLink(rawLink);
+                  return;
+                }
+                const safeLink = sanitizeHttpUrl(rawLink, true);
+                if (!safeLink) return;
+                if (/^https:\/\/t\.me\//i.test(safeLink) && tg?.openTelegramLink) {
+                  tg.openTelegramLink(safeLink);
+                } else {
+                  window.open(safeLink, '_blank', 'noopener,noreferrer');
+                }
               }} style={{ backgroundImage: safeCssUrl(visibleBanner.image_url) }}
               aria-label={localizedPromotion(visibleBanner, 'title')}>
               {(localizedPromotion(visibleBanner, 'title') || localizedPromotion(visibleBanner, 'subtitle')) && (
@@ -1857,7 +1909,7 @@ export default function App() {
                   <span className="order-card-total">{(order.total || 0).toLocaleString()} so'm</span>
                   <span className="order-card-status">{t('orderStatus', lang)} →</span>
                 </div>
-                {order.status === 'new' && (
+                {order.status === 'new' && !(order.payment_status === 'paid' && order.payment_method !== 'cash') && (
                   <button className="order-cancel-button" type="button" disabled={cancellingOrderId === order.id}
                     onClick={event => { event.stopPropagation(); setCancelOrderId(order.id); }}>
                     {cancellingOrderId === order.id ? t('cancelling', lang) : t('cancelOrder', lang)}
@@ -1880,10 +1932,10 @@ export default function App() {
             <p style={{ gridColumn: '1/-1', textAlign: 'center', padding: 40, color: 'var(--text2)' }}>{t('emptyWishlist', lang)}</p>
           )}
           {menuItems.filter(i => wishlist.includes(i.id)).map(i => (
-            <div className="card" key={i.id} onClick={() => nav('menu')}>
+            <div className="card" key={i.id} onClick={() => setSelectedProduct(i)}>
               <div className="card-top" style={{ height: 100 }}>
-                {i.image_url
-                  ? <img src={i.image_url} className="card-img" alt="" />
+                {(i.image_thumb_url || i.image_url)
+                  ? <img src={i.image_thumb_url || i.image_url || ''} className="card-img" alt="" />
                   : <div className="card-placeholder" style={{ background: gradFor(i) }}><UtensilsCrossed size={28} color="#fff" aria-hidden="true" /></div>}
               </div>
               <div className="card-body">
@@ -2298,7 +2350,7 @@ export default function App() {
             <div>
               {tg.initDataUnsafe?.user?.photo_url && (
                 <button type="button" className="telegram-photo-option" onClick={() => {
-                  localStorage.removeItem('foodcity-profile-photo');
+                  safeStorageRemove('foodcity-profile-photo');
                   setUseTelegramPhoto(true);
                   setAvatarModalOpen(false);
                 }}>

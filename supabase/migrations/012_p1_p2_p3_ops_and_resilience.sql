@@ -33,7 +33,7 @@ ALTER TABLE system_settings
 -- 4) Persistent Broadcast Jobs (survives restarts, tracks progress & blocked chats)
 CREATE TABLE IF NOT EXISTS broadcast_jobs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  created_by BIGINT,
+  created_by BIGINT,  
   message TEXT NOT NULL,
   total_users INTEGER NOT NULL DEFAULT 0,
   sent_count INTEGER NOT NULL DEFAULT 0,

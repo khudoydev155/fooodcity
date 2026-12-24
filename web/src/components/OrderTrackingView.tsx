@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -76,6 +76,10 @@ export function OrderTrackingView({
   const trackingToken = (searchParams.get('token') || '').trim();
 
   const [order, setOrder] = useState<WebOrderStatusData | null>(null);
+  const orderRef = useRef<WebOrderStatusData | null>(null);
+  useEffect(() => {
+    orderRef.current = order;
+  }, [order]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -125,7 +129,7 @@ export function OrderTrackingView({
         const data = (await res.json().catch(() => ({}))) as WebOrderStatusData & { error?: string };
         if (!res.ok) {
           const isAuthOrMissing = res.status === 401 || res.status === 403 || res.status === 404;
-          if (!order || isAuthOrMissing) {
+          if (!orderRef.current || isAuthOrMissing) {
             setErrorMsg(data.error || ct.tracking.notFoundBody);
             setOrder(null);
           } else {
@@ -138,7 +142,7 @@ export function OrderTrackingView({
         setPollWarning(null);
         clearPendingOrderIfSettled(data);
       } catch {
-        if (!order) {
+        if (!orderRef.current) {
           setErrorMsg(ct.tracking.notFoundBody);
         } else {
           setPollWarning(ct.tracking.pollWarning);
@@ -148,7 +152,7 @@ export function OrderTrackingView({
         if (manual) setRefreshing(false);
       }
     },
-    [orderId, buildHeaders, ct.tracking.notFoundBody, ct.tracking.pollWarning, order, clearPendingOrderIfSettled],
+    [orderId, buildHeaders, ct.tracking.notFoundBody, ct.tracking.pollWarning, clearPendingOrderIfSettled],
   );
 
   useEffect(() => {
@@ -188,6 +192,7 @@ export function OrderTrackingView({
   }, [orderId, buildHeaders, ct.tracking.notFoundBody, clearPendingOrderIfSettled]);
 
   useEffect(() => {
+    if (loading) return;
     const isTerminal = order?.status === 'delivered' || order?.status === 'cancelled';
     if (isTerminal) return;
 
@@ -210,7 +215,7 @@ export function OrderTrackingView({
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [order?.status, fetchOrder]);
+  }, [loading, order?.status, fetchOrder]);
 
   const handlePayNow = async () => {
     if (!order || order.payment_method === 'cash') return;
@@ -584,8 +589,20 @@ export function OrderTrackingView({
             ) : null}
             {order.discount > 0 ? (
               <div className="flex justify-between text-[var(--success-text)]">
-                <span>{ct.tracking.discountLabel}</span>
+                <span>
+                  {ct.tracking.discountLabel}
+                  {order.coupon_code ? ` (${order.coupon_code})` : ''}
+                </span>
                 <span className="font-bold tabular-nums">-{formatPrice(order.discount, locale)}</span>
+              </div>
+            ) : null}
+            {(order.loyalty_points_used_uzs ?? 0) > 0 ? (
+              <div className="flex justify-between text-[var(--accent-ink)]">
+                <span>
+                  {ct.loyaltyDiscountLabel}
+                  {(order.loyalty_points_used ?? 0) > 0 ? ` (${order.loyalty_points_used})` : ''}
+                </span>
+                <span className="font-bold tabular-nums">-{formatPrice(order.loyalty_points_used_uzs ?? 0, locale)}</span>
               </div>
             ) : null}
             <div className="flex justify-between border-t border-[var(--border)] pt-2 text-base">
